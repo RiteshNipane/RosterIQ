@@ -119,6 +119,7 @@ class Metrics:
     weekly_off_counts: dict[str, int]
     sunday_duty_counts: dict[str, int]
     holiday_duty_counts: dict[str, int]
+    comp_offs_owed: int = 0
 
 
 def _get(row: Mapping[str, object], snake: str, camel: str | None = None, default: object = None) -> object:

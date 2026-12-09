@@ -1,0 +1,65 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { useRoster } from "@/lib/roster-context";
+
+const links = [
+  ["/", "Roster workspace"],
+  ["/setup", "Team setup"],
+  ["/approvals", "Approvals"],
+  ["/notifications", "Notifications"],
+  ["/versions", "Versions and audit"]
+];
+
+export function Shell({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  const roster = useRoster();
+  const unread = roster.visibleNotices.filter((notice) => !notice.read).length;
+  const monthLabel = roster.month === "2027-01" ? "January 2027" : roster.month || "Loading";
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 border-r border-emerald-950/10 bg-white px-5 py-7 lg:block">
+        <Link href="/" className="text-xl font-bold tracking-tight">RosterIQ <span className="text-moss">●</span></Link>
+        <p className="mb-8 mt-2 text-xs text-slate-500">OPS CONTROL ROOM</p>
+        <nav className="space-y-1 text-sm">
+          {links.map(([href, label]) => (
+            <Link key={href} href={href} className={`block rounded-xl px-4 py-3 ${path === href ? "bg-emerald-50 font-semibold text-emerald-900" : "text-slate-600"}`}>{label}</Link>
+          ))}
+        </nav>
+      </aside>
+      <div className="lg:ml-60">
+        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-emerald-950/10 bg-canvas/95 px-4 py-4 backdrop-blur md:px-8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">RosterIQ</p>
+            <h1 className="text-lg font-semibold">Rosters that prove their own coverage</h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{monthLabel}</span>
+            <span className="rounded-full bg-emerald-100 px-3 py-2 text-emerald-900">{roster.status === "PENDING_APPROVAL" ? "Pending" : roster.status[0] + roster.status.slice(1).toLowerCase()} · v{roster.version}</span>
+            <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">Health {roster.metrics ? `${roster.metrics.coverage_pct}% · ${roster.metrics.error_count} errors` : "—"}</span>
+            <Link href="/notifications" aria-label="Notifications" className="rounded-full border border-emerald-950/10 bg-white px-3 py-2">Bell <span className="ml-1 font-semibold">{unread}</span></Link>
+            <select aria-label="Role switcher" value={roster.role} onChange={(event) => roster.setRole(event.target.value as typeof roster.role)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
+              <option value="OPS_MANAGER">Ops Manager</option>
+              <option value="POD_LEAD">Pod Lead</option>
+              <option value="EMPLOYEE">Employee</option>
+            </select>
+            {roster.role === "POD_LEAD" && <select aria-label="Pod" value={roster.podId} onChange={(event) => roster.setPodId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>}
+            {roster.role === "EMPLOYEE" && <select aria-label="Employee" value={roster.employeeId} onChange={(event) => roster.setEmployeeId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.config?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>}
+          </div>
+        </header>
+        <nav className="flex gap-2 overflow-auto border-b border-emerald-950/10 px-4 py-2 text-sm lg:hidden">
+          {links.map(([href, label]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-full px-3 py-1.5 ${path === href ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{label}</Link>)}
+        </nav>
+        <div className="px-4 py-5 md:px-8">
+          {roster.error && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{roster.error}</p>}
+          {!roster.ready && !roster.error && <p className="rounded-xl bg-white p-6 text-sm text-slate-600">Loading the January 2027 roster from the Python engine…</p>}
+          {roster.ready && children}
+        </div>
+      </div>
+      {roster.toast && <div className="fixed bottom-4 right-4 z-30 max-w-sm rounded-xl border border-emerald-950/10 bg-ink px-4 py-3 text-sm text-white shadow-lg" role="status">{roster.toast}<button className="ml-3 underline" onClick={roster.dismissToast}>Close</button></div>}
+    </div>
+  );
+}

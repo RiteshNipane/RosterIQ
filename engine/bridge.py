@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import asdict, is_dataclass
+from typing import Any
+
+from .cli import demo_json
+from .compare import compare_plans
+from .generate import generate_roster
+from .regenerate import regenerate
+from .resolution import Candidate, apply_resolution, suggest_resolutions
+from .types import Issue, config_from_dict, entry_from_dict
+from .validate import validate
+from .workflow import can_publish, notify, publish_blockers
+
+
+def _plain(value: Any) -> Any:
+    if is_dataclass(value):
+        return asdict(value)
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    return value
+
+
+def _issue(data: dict[str, Any]) -> Issue:
+    return Issue(
+        code=data["code"],
+        severity=data["severity"],
+        date=data["date"],
+        message=data["message"],
+        why=data["why"],
+        suggestions=list(data.get("suggestions") or []),
+        employee_id=data.get("employee_id"),
+        brand_id=data.get("brand_id"),
+        process_id=data.get("process_id"),
+    )
+
+
+def _candidate(data: dict[str, Any]) -> Candidate:
+    return Candidate(
+        employee_id=data["employee_id"],
+        employee_name=data["employee_name"],
+        score=int(data["score"]),
+        reasons=list(data.get("reasons") or []),
+        costs_comp_off=bool(data.get("costs_comp_off")),
+        action=data.get("action") or "ASSIGN_WORK",
+    )
+
+
+def run(payload: dict[str, Any]) -> dict[str, Any]:
+    op = str(payload.get("op") or "")
+    if op == "demo":
+        return demo_json()
+    if op == "generate":
+        return _plain(generate_roster(
+            config_from_dict(payload["config"]),
+            preference_weight=float(payload.get("preference_weight", 1)),
+            fairness_weight=float(payload.get("fairness_weight", 1)),
+        ))
+    if op == "validate":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return {"issues": _plain(validate(entries, config))}
+    if op == "resolve":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return {"candidates": _plain(suggest_resolutions(_issue(payload["issue"]), entries, config))}
+    if op == "apply":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return _plain(apply_resolution(_candidate(payload["candidate"]), _issue(payload["issue"]), entries, config))
+    if op == "regenerate":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return _plain(regenerate(entries, config, employee_ids=payload.get("employee_ids"), dates=payload.get("dates")))
+    if op == "compare":
+        return _plain(compare_plans(config_from_dict(payload["config"])))
+    if op == "notify":
+        return {"notices": notify(str(payload.get("event")), dict(payload.get("payload") or {}))}
+    if op == "publish_gate":
+        issues = [_issue(row) for row in payload.get("issues", [])]
+        blockers = publish_blockers(issues)
+        return {"allowed": can_publish(issues), "blockers": _plain(blockers)}
+    raise ValueError(f"Unknown engine operation: {op}")
+
+
+def main() -> None:
+    payload = json.load(sys.stdin)
+    try:
+        json.dump(run(payload), sys.stdout)
+    except (KeyError, TypeError, ValueError) as error:
+        json.dump({"error": str(error)}, sys.stdout)
+        raise SystemExit(1) from error
+
+
+if __name__ == "__main__":
+    main()

@@ -3,11 +3,13 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from engine.calendar import is_required, required_staff
+from engine.demo import create_demo_data
 from engine.generate import generate_roster
 from engine.regenerate import regenerate
-from engine.resolution import suggest_resolutions
+from engine.resolution import apply_resolution, suggest_resolutions
 from engine.types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Issue, Leave, Preference, Process, RosterEntry
 from engine.validate import validate
+from engine.workflow import can_publish, notify
 
 
 def person(employee_id: str = "e1", **changes: object) -> Employee:
@@ -175,6 +177,67 @@ class GenerationTests(unittest.TestCase):
         result = regenerate(manual, cfg, employee_ids=["e1"], dates=["2026-12-07"])
         preserved = next(entry for entry in result["entries"] if entry.date == "2026-12-08")
         self.assertEqual((preserved.status, preserved.locked, preserved.source), ("WEEKLY_OFF", True, "MANUAL"))
+
+    def test_minimal_diff_leaves_other_employees_untouched(self) -> None:
+        cfg = config(
+            employees=[person(), person("e2")],
+            processes=[proc(calendar_type="SUNDAYS_AND_HOLIDAYS_OFF")],
+            assignments=[Assignment("e1", "p1", "PRIMARY", 70), Assignment("e2", "p1", "BACKUP", 30)],
+        )
+        original = generate_roster(cfg)["entries"]
+        result = regenerate(original, cfg, employee_ids=["e1"], dates=["2026-12-07"])
+        for entry in result["entries"]:
+            if entry.employee_id == "e1":
+                continue
+            before = next(item for item in original if item.employee_id == entry.employee_id and item.date == entry.date)
+            self.assertEqual(entry, before)
+
+
+class DemoValidationTests(unittest.TestCase):
+    def test_seeded_month_repairs_to_zero_hard_errors(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        result = generate_roster(cfg)
+        issues = result["unresolved_issues"]
+        self.assertEqual(result["metrics"].error_count, 0)
+        self.assertEqual(result["metrics"].coverage_pct, 100)
+        self.assertFalse(any(issue.severity == "ERROR" for issue in issues))
+        self.assertTrue(any(issue.severity == "WARNING" for issue in issues))
+        self.assertFalse(any(issue.code == "UNFAIR_DISTRIBUTION" for issue in issues))
+        self.assertIn("Validation completed: 0 hard error(s)", result["trace"][-1])
+
+    def test_demo_leave_opens_gap_and_ranked_backup_clears_it(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        day = "2027-01-02"
+        cfg = replace(cfg, leaves=[*cfg.leaves, Leave("e01", day, day, "PLANNED", "APPROVED")])
+        changed = [replace(entry, status="LEAVE", source="MANUAL") if entry.employee_id == "e01" and entry.date == day else entry for entry in entries]
+        issues = validate(changed, cfg)
+        gap = next(issue for issue in issues if issue.code == "NO_COVERAGE" and issue.date == day and issue.process_id == "p01-cs")
+        candidates = suggest_resolutions(gap, changed, cfg)
+        self.assertGreaterEqual(len(candidates), 2)
+        self.assertTrue(all(candidate.reasons for candidate in candidates[:2]))
+        self.assertGreaterEqual(candidates[0].score, candidates[1].score)
+        applied = apply_resolution(candidates[0], gap, changed, cfg)
+        self.assertFalse(any(issue.severity == "ERROR" and issue.process_id == "p01-cs" and issue.date == day for issue in applied["issues"]))
+
+    def test_publish_gate_blocks_hard_errors(self) -> None:
+        issues = validate([], config())
+        self.assertFalse(can_publish(issues))
+        blockers = [issue for issue in issues if issue.severity == "ERROR"]
+        self.assertTrue(blockers)
+        self.assertTrue(all(issue.code for issue in blockers))
+
+    def test_published_change_notifies_only_affected_people(self) -> None:
+        cfg, _brands, pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        changed = [replace(entry, status="LEAVE", source="MANUAL") if entry.employee_id == "e02" and entry.date == "2027-01-04" else entry for entry in entries]
+        notices = notify("published_changed", {"before": entries, "after": changed, "employees": cfg.employees, "pods": pods})
+        recipients = {notice["recipient_employee_id"] for notice in notices}
+        self.assertEqual(recipients, {"e02", "e01"})
+        employee_note = next(notice for notice in notices if notice["recipient_employee_id"] == "e02")
+        self.assertIn("2027-01-04", str(employee_note["body"]))
+        self.assertIn("->", str(employee_note["body"]))
+        self.assertNotIn("e03", recipients)
 
 
 if __name__ == "__main__":

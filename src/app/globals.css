@@ -5,4 +5,8 @@
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #f4f5f1; color: #172421; font-family: Arial, Helvetica, sans-serif; }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
+.roster-scroll { overflow: auto; max-height: calc(100vh - 280px); }
+.roster-scroll th { position: sticky; top: 0; z-index: 2; background: #fff; }
+.roster-scroll .sticky-col { position: sticky; left: 0; z-index: 3; background: #fff; }
+.roster-scroll thead .sticky-col { z-index: 4; }

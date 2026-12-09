@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from .demo import create_demo_data
+from .demo import DEMO_GAP, create_demo_data
 from .generate import generate_roster
 
 
@@ -14,6 +14,7 @@ def demo_json() -> dict[str, object]:
         "brands": brands,
         "pods": pods,
         "config": asdict(config),
+        "demo_gap": DEMO_GAP,
         "generated": {
             "entries": [asdict(entry) for entry in generated["entries"]],
             "issues": [asdict(issue) for issue in generated["unresolved_issues"]],

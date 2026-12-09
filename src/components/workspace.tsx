@@ -1,0 +1,260 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRoster } from "@/lib/roster-context";
+import type { Candidate, EntryStatus, Issue } from "@/lib/types";
+
+const statuses: EntryStatus[] = ["WORK", "WEEKLY_OFF", "HOLIDAY", "LEAVE", "COMPOFF"];
+const labels: Record<EntryStatus, string> = { WORK: "W", WEEKLY_OFF: "Off", HOLIDAY: "Hol", LEAVE: "Lv", COMPOFF: "CO" };
+const tones: Record<EntryStatus, string> = {
+  WORK: "bg-emerald-50 text-emerald-900",
+  WEEKLY_OFF: "bg-slate-100 text-slate-700",
+  HOLIDAY: "bg-amber-50 text-amber-900",
+  LEAVE: "bg-rose-50 text-rose-900",
+  COMPOFF: "bg-violet-50 text-violet-900"
+};
+
+type View = "company" | "pod" | "brand" | "process" | "employee";
+
+function download(filename: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function Workspace() {
+  const roster = useRoster();
+  const [view, setView] = useState<View>("company");
+  const [brandId, setBrandId] = useState(roster.demoGap?.brand_id ?? roster.brands[0]?.id ?? "");
+  const [processId, setProcessId] = useState(roster.demoGap?.process_id ?? "");
+  const [selected, setSelected] = useState<{ employeeId: string; date: string } | null>(null);
+  const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [issueBrand, setIssueBrand] = useState("");
+  const [issueProcess, setIssueProcess] = useState("");
+  const [issueDate, setIssueDate] = useState("");
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [weights, setWeights] = useState<"fairness" | "preference">("fairness");
+  const [explain, setExplain] = useState("");
+
+  const config = roster.config!;
+  const dates = useMemo(() => [...new Set(roster.entries.map((entry) => entry.date))].sort(), [roster.entries]);
+  const entryMap = useMemo(() => new Map(roster.entries.map((entry) => [`${entry.employee_id}|${entry.date}`, entry])), [roster.entries]);
+  const brandName = new Map(roster.brands.map((brand) => [brand.id, brand.name]));
+  const processName = new Map(config.processes.map((process) => [process.id, `${brandName.get(process.brand_id) ?? process.brand_id} · ${process.name}`]));
+
+  const employees = config.employees.filter((employee) => {
+    if (roster.role === "EMPLOYEE") return employee.id === roster.employeeId;
+    if (roster.role === "POD_LEAD" || view === "pod") return employee.pod_id === roster.podId;
+    if (view === "employee") return employee.id === roster.employeeId;
+    if (view === "brand") return config.assignments.some((assignment) => assignment.employee_id === employee.id && config.processes.some((process) => process.id === assignment.process_id && process.brand_id === brandId));
+    if (view === "process") return config.assignments.some((assignment) => assignment.employee_id === employee.id && assignment.process_id === processId);
+    return true;
+  });
+
+  const visibleIssues = roster.issues.filter((issue) =>
+    (!issueBrand || issue.brand_id === issueBrand) && (!issueProcess || issue.process_id === issueProcess) && (!issueDate || issue.date === issueDate)
+  );
+  const errors = visibleIssues.filter((issue) => issue.severity === "ERROR");
+  const warnings = visibleIssues.filter((issue) => issue.severity === "WARNING");
+  const selectedEntry = selected ? entryMap.get(`${selected.employeeId}|${selected.date}`) : undefined;
+  const focusEmployee = config.employees.find((employee) => employee.id === roster.employeeId);
+  const podEmployees = config.employees.filter((employee) => employee.pod_id === (focusEmployee?.pod_id ?? roster.podId));
+  const duty = (employeeId: string) => (roster.metrics?.sunday_duty_counts[employeeId] ?? 0) + (roster.metrics?.holiday_duty_counts[employeeId] ?? 0);
+  const maxDuty = Math.max(1, ...podEmployees.map((employee) => duty(employee.id)));
+
+  async function openIssue(issue: Issue) {
+    setActiveIssue(issue);
+    setSelected({ employeeId: issue.employee_id || roster.demoGap?.employee_id || roster.employeeId, date: issue.date });
+    document.getElementById(`cell-${issue.employee_id || "gap"}-${issue.date}`)?.scrollIntoView({ block: "center", inline: "center" });
+    try {
+      setCandidates(await roster.loadCandidates(issue));
+    } catch {
+      setCandidates([]);
+    }
+  }
+
+  function exportCsv() {
+    const lines = ["employee_id,employee_name,date,status,locked,source"];
+    for (const entry of roster.entries) {
+      const name = config.employees.find((employee) => employee.id === entry.employee_id)?.name ?? entry.employee_id;
+      lines.push([entry.employee_id, `"${name}"`, entry.date, entry.status, entry.locked, entry.source].join(","));
+    }
+    download(`rosteriq-${roster.month}.csv`, lines.join("\n"), "text/csv");
+  }
+
+  function exportExcel() {
+    const rows = roster.entries.map((entry) => {
+      const name = config.employees.find((employee) => employee.id === entry.employee_id)?.name ?? entry.employee_id;
+      return `<Row><Cell><Data ss:Type="String">${entry.employee_id}</Data></Cell><Cell><Data ss:Type="String">${name}</Data></Cell><Cell><Data ss:Type="String">${entry.date}</Data></Cell><Cell><Data ss:Type="String">${entry.status}</Data></Cell></Row>`;
+    }).join("");
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Roster"><Table><Row><Cell><Data ss:Type="String">employee_id</Data></Cell><Cell><Data ss:Type="String">name</Data></Cell><Cell><Data ss:Type="String">date</Data></Cell><Cell><Data ss:Type="String">status</Data></Cell></Row>${rows}</Table></Worksheet></Workbook>`;
+    download(`rosteriq-${roster.month}.xls`, xml, "application/vnd.ms-excel");
+  }
+
+  const brandProcesses = config.processes.filter((process) => process.brand_id === brandId);
+  const gapDates = new Set(roster.issues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Monthly coverage plan</h2>
+          <p className="text-sm text-slate-500">Python engine · separate validator · {roster.metrics?.warning_count ?? 0} warnings · fairness {roster.metrics?.fairness_score ?? "—"}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {roster.role === "OPS_MANAGER" && <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={roster.busy} onClick={() => setShowGenerate(true)}>Generate</button>}
+          <button className="rounded-lg border border-emerald-950/10 bg-white px-4 py-2 text-sm" onClick={exportCsv}>CSV</button>
+          <button className="rounded-lg border border-emerald-950/10 bg-white px-4 py-2 text-sm" onClick={exportExcel}>Excel</button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ["Coverage met", roster.metrics ? `${roster.metrics.coverage_pct}%` : "—"],
+          ["Hard errors", roster.metrics ? String(roster.metrics.error_count) : "—"],
+          ["Fairness", roster.metrics ? `${roster.metrics.fairness_score}/100` : "—"],
+          ["Preferences", roster.metrics ? `${roster.metrics.preference_satisfaction_pct}%` : "—"]
+        ].map(([label, value]) => <article key={label} className="rounded-2xl border border-emerald-950/10 bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>)}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {(["company", "pod", "brand", "process", "employee"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded-full px-3 py-1.5 text-xs capitalize ${view === item ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{item}</button>)}
+        <select aria-label="Brand filter" value={brandId} onChange={(event) => setBrandId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm">{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
+        <select aria-label="Process filter" value={processId} onChange={(event) => setProcessId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All processes</option>{config.processes.map((process) => <option key={process.id} value={process.id}>{processName.get(process.id)}</option>)}</select>
+      </div>
+
+      {view === "brand" && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+        <h3 className="font-semibold">{brandName.get(brandId)} coverage</h3>
+        <div className="mt-3 space-y-2">
+          {brandProcesses.map((process) => {
+            const assigned = config.assignments.filter((assignment) => assignment.process_id === process.id);
+            return <p key={process.id}><span className="font-medium">{process.name}</span> · {process.calendar_type} · backups {assigned.filter((assignment) => assignment.role === "BACKUP").map((assignment) => config.employees.find((employee) => employee.id === assignment.employee_id)?.name).filter(Boolean).join(", ") || "none"}</p>;
+          })}
+        </div>
+      </section>}
+
+      {view === "employee" && focusEmployee && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold">{focusEmployee.name}</h3>
+            <p className="text-slate-500">Weekly offs {roster.metrics?.weekly_off_counts[focusEmployee.id] ?? 0} · Sundays worked {roster.metrics?.sunday_duty_counts[focusEmployee.id] ?? 0} · Holiday duty {roster.metrics?.holiday_duty_counts[focusEmployee.id] ?? 0}</p>
+          </div>
+          <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap?.employee_name} leave on {roster.demoGap?.date}</button>
+        </div>
+        <p className="mt-2 text-slate-600">{roster.demoGap?.note}</p>
+      </section>}
+
+      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4">
+        <h3 className="font-semibold">Fairness in this pod</h3>
+        <div className="mt-3 space-y-2">
+          {podEmployees.map((employee) => <div key={employee.id} className="grid grid-cols-[140px_1fr_32px] items-center gap-2 text-xs"><span>{employee.name.split(" ")[0]}</span><span className="h-2 rounded bg-emerald-100"><span className="block h-2 rounded bg-moss" style={{ width: `${(duty(employee.id) / maxDuty) * 100}%` }} /></span><span>{duty(employee.id)}</span></div>)}
+        </div>
+      </section>
+
+      <div className="roster-scroll rounded-2xl border border-emerald-950/10 bg-white">
+        <table className="min-w-max border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr>
+              <th className="sticky-col border-b border-r px-3 py-2 text-left">Employee</th>
+              {dates.map((date) => <th key={date} className={`border-b px-2 py-2 ${gapDates.has(date) ? "text-rose-700" : ""}`}>{date.slice(8)}{gapDates.has(date) ? " !" : ""}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th className="sticky-col border-b border-r px-3 py-2 text-left font-medium">Coverage</th>
+              {dates.map((date) => <td key={date} className={`border-b px-2 py-2 text-center ${gapDates.has(date) ? "bg-rose-100 text-rose-800" : "bg-emerald-50 text-emerald-800"}`}>{gapDates.has(date) ? "Gap" : "Met"}</td>)}
+            </tr>
+            {employees.map((employee) => <tr key={employee.id}>
+              <th className="sticky-col border-b border-r px-3 py-2 text-left font-medium">{employee.name}</th>
+              {dates.map((date) => {
+                const entry = entryMap.get(`${employee.id}|${date}`);
+                const status = entry?.status ?? "WORK";
+                return <td key={date} id={`cell-${employee.id}-${date}`} className="border-b p-1"><button aria-label={`${employee.name} ${date} ${status}${entry?.locked ? " locked" : ""}`} onClick={() => setSelected({ employeeId: employee.id, date })} className={`w-12 rounded px-1 py-1 ${tones[status]} ${selected?.employeeId === employee.id && selected.date === date ? "ring-2 ring-ink" : ""}`}>{labels[status]}{entry?.locked ? " •" : ""}</button></td>;
+              })}
+            </tr>)}
+          </tbody>
+        </table>
+        {!employees.length && <p className="p-4 text-sm text-slate-500">No employees match this view.</p>}
+      </div>
+
+      {selected && selectedEntry && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+        <h3 className="font-semibold">Edit {config.employees.find((employee) => employee.id === selected.employeeId)?.name} on {selected.date}</h3>
+        <p className="mt-1 text-slate-500">Status {selectedEntry.status}{selectedEntry.locked ? " · locked" : ""} · source {selectedEntry.source}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {statuses.map((status) => <button key={status} className="rounded-lg border border-emerald-950/10 px-3 py-1.5" onClick={() => void roster.editCell(selected.employeeId, selected.date, status)}>{labels[status]} {status}</button>)}
+          <button className="rounded-lg border border-emerald-950/10 px-3 py-1.5" onClick={() => void roster.editCell(selected.employeeId, selected.date, selectedEntry.status, !selectedEntry.locked)}>{selectedEntry.locked ? "Unlock" : "Lock"}</button>
+        </div>
+      </section>}
+
+      <section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+        <div className="rounded-2xl border border-emerald-950/10 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">Issues · {errors.length} errors · {warnings.length} warnings</h3>
+            <div className="flex gap-2">
+              <select aria-label="Issue brand" value={issueBrand} onChange={(event) => setIssueBrand(event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="">All brands</option>{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
+              <input aria-label="Issue date" value={issueDate} onChange={(event) => setIssueDate(event.target.value)} placeholder="YYYY-MM-DD" className="w-28 rounded border px-2 py-1 text-xs" />
+              <select aria-label="Issue process" value={issueProcess} onChange={(event) => setIssueProcess(event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="">All processes</option>{config.processes.map((process) => <option key={process.id} value={process.id}>{process.id}</option>)}</select>
+            </div>
+          </div>
+          <div className="mt-3 max-h-80 space-y-2 overflow-auto">
+            {[...errors, ...warnings].slice(0, 40).map((issue, index) => <button key={`${issue.code}-${issue.date}-${issue.process_id}-${index}`} onClick={() => void openIssue(issue)} className={`block w-full rounded-xl border p-3 text-left ${issue.severity === "ERROR" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}>
+              <span className="text-xs font-bold">{issue.code}</span> <span className="text-xs text-slate-500">{issue.date} {issue.process_id ?? ""}</span>
+              <p className="mt-1 text-sm">{issue.message}</p>
+            </button>)}
+            {!visibleIssues.length && <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">No issues in this filter. The validator found nothing to flag.</p>}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+          <h3 className="font-semibold">Why and resolutions</h3>
+          {!activeIssue && <p className="mt-3 text-slate-500">Select an issue to see why it exists and the ranked backups.</p>}
+          {activeIssue && <>
+            <p className="mt-3 font-medium">{activeIssue.code} · {activeIssue.date}</p>
+            <p className="mt-2">{activeIssue.why}</p>
+            <ul className="mt-2 list-disc pl-5 text-slate-600">{activeIssue.suggestions.map((suggestion) => <li key={suggestion}>{suggestion}</li>)}</ul>
+            <button className="mt-3 text-xs underline" onClick={async () => {
+              const response = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(activeIssue) });
+              const data = await response.json() as { explanation?: string };
+              setExplain(data.explanation ?? activeIssue.why);
+            }}>Explain this conflict</button>
+            {explain && <p className="mt-2 rounded-lg bg-canvas p-3 text-slate-700">{explain}</p>}
+            <div className="mt-4 space-y-2">
+              {candidates.slice(0, 4).map((candidate) => <article key={candidate.employee_id} className="rounded-xl border border-emerald-950/10 p-3">
+                <p className="font-medium">{candidate.employee_name} · {candidate.action} · score {candidate.score}</p>
+                <p className="mt-1 text-slate-600">{candidate.reasons.slice(0, 2).join(" ")} {candidate.costs_comp_off ? "Cost: 1 comp-off." : "No comp-off cost."}</p>
+                <button className="mt-2 rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-white" onClick={() => void roster.applyCandidate(activeIssue, candidate)}>Apply and revalidate</button>
+              </article>)}
+              {!candidates.length && <p className="text-slate-500">No ranked candidate for this issue.</p>}
+            </div>
+          </>}
+        </div>
+      </section>
+
+      {showGenerate && <div className="fixed inset-0 z-40 grid place-items-center bg-ink/40 p-4">
+        <div className="w-full max-w-lg rounded-2xl bg-white p-5">
+          <h3 className="text-lg font-semibold">Generate {roster.month}</h3>
+          <div className="mt-4 flex gap-2">
+            <button className={`rounded-full px-3 py-1.5 text-sm ${weights === "fairness" ? "bg-ink text-white" : "bg-canvas"}`} onClick={() => setWeights("fairness")}>Fairness first</button>
+            <button className={`rounded-full px-3 py-1.5 text-sm ${weights === "preference" ? "bg-ink text-white" : "bg-canvas"}`} onClick={() => setWeights("preference")}>Preference first</button>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white" onClick={() => { void roster.generate(weights === "fairness" ? { preference: 0.5, fairness: 2 } : { preference: 2, fairness: 0.5 }); setShowGenerate(false); }}>Generate</button>
+            <button className="rounded-lg border px-4 py-2 text-sm" onClick={() => void roster.comparePlans()}>Compare two plans</button>
+            <button className="rounded-lg border px-4 py-2 text-sm" onClick={() => setShowGenerate(false)}>Close</button>
+          </div>
+          {roster.comparison && <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+            {(["fairness_first", "preference_first"] as const).map((key) => <article key={key} className="rounded-xl bg-canvas p-3">
+              <p className="font-semibold">{key === "fairness_first" ? "Fairness first" : "Preference first"}{roster.comparison?.winner === key.toUpperCase() ? " · winner" : ""}</p>
+              <p>Errors {roster.comparison?.[key].metrics.error_count} · fairness {roster.comparison?.[key].metrics.fairness_score} · preferences {roster.comparison?.[key].metrics.preference_satisfaction_pct}%</p>
+              <button className="mt-2 underline" onClick={() => roster.usePlan(key)}>Use this plan</button>
+            </article>)}
+          </div>}
+        </div>
+      </div>}
+    </div>
+  );
+}
