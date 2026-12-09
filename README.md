@@ -4,13 +4,19 @@
 
 RosterIQ is a roster planning prototype for teams that cover multiple brands and operating processes. Its deterministic scheduling engine is written in Python; the Next.js app is a thin browser UI and the Prisma schema describes the PostgreSQL persistence model.
 
+**Live URL:** Not deployed yet. A hosted PostgreSQL URL and Vercel project credentials are needed to complete deployment.
+
 ## Quick start
 
 1. Install JavaScript dependencies: `npm install`.
-2. Run the Python engine server: `python -m engine.server` (Python 3.12+, standard library only).
-3. In another terminal, run the UI: `npm run dev`.
+2. Check Python 3.12+ is available (`python --version`). The engine runtime uses the standard library.
+3. Run the UI: `npm run dev`. The Next API route starts the Python bridge for each engine request.
 4. Open `http://localhost:3000`. The demo roster is for January 2027.
-5. To run the engine tests: `npm test` or `python -m unittest discover -s engine/tests -v`.
+5. To run the engine tests: `npm test` or `python -m unittest discover -s engine/tests -v` (38 tests cover calendars, precedence, validation, generation, repairs, resolution, publishing, notifications, and the demo).
+
+To run the standalone Python API instead, start it in another terminal with `npm run dev:engine`; the browser bridge used in development does not require that long-running server.
+
+`.env.example` documents `DATABASE_URL` for PostgreSQL, `NEXT_PUBLIC_ROSTERIQ_ENGINE_URL` for an optional standalone engine URL, and disabled-by-default `RESEND_API_KEY`, `NOTIFICATION_FROM_EMAIL`, and `ANTHROPIC_API_KEY`. In-app notifications and scheduling work without email or AI configuration.
 
 For PostgreSQL persistence, copy `.env.example` to `.env`, set `DATABASE_URL`, then run `npm run db:migrate`, `npm run db:generate`, and `npm run db:seed`. The seed script calls the Python generator and stores the generated draft through Prisma. A live database URL is required for those commands.
 
@@ -98,3 +104,8 @@ I would replace the greedy generator with a CP-SAT model that optimizes coverage
 - Browser roster state, approvals, versions, change logs, and in-app notifications currently live in client session memory; the Prisma schema and Python-driven seed are ready for a configured PostgreSQL database, but runtime persistence is not connected.
 - Optional Resend delivery, production auth, deployment, and the demo video are not completed.
 - The greedy scheduler reports infeasibility; it does not run a global constraint solver or guarantee zero errors for arbitrary inputs.
+
+## Demo and approach notes
+
+- See [DEMO.md](./DEMO.md) for a 3–5 minute walkthrough of generation, the single-owner Sunday leave, ranked cover, validation, approvals, and export.
+- See [APPROACH.md](./APPROACH.md) for the deterministic Python engine, separate validation, and human approval trade-offs.
