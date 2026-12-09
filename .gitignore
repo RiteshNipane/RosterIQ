@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+.env
+.env.*.local
+prisma/migrations/
+__pycache__/
+*.pyc
+.pytest_cache/

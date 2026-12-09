@@ -1,0 +1,238 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CalendarType {
+  ALL_365
+  DAILY_EXCEPT_HOLIDAYS
+  SUNDAYS_AND_HOLIDAYS_OFF
+}
+
+enum AssignmentRole {
+  PRIMARY
+  BACKUP
+}
+
+enum HolidayScope {
+  GLOBAL
+  BRAND
+}
+
+enum LeaveType {
+  PLANNED
+  COMPOFF
+  SICK
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RosterStatus {
+  DRAFT
+  PENDING_APPROVAL
+  PUBLISHED
+  ARCHIVED
+}
+
+enum EntryStatus {
+  WORK
+  WEEKLY_OFF
+  HOLIDAY
+  LEAVE
+  COMPOFF
+}
+
+enum EntrySource {
+  GENERATED
+  MANUAL
+  RESOLUTION
+}
+
+model Pod {
+  id              String     @id @default(cuid())
+  name            String     @unique
+  leadEmployeeId  String?
+  employees       Employee[]
+  lead            Employee?  @relation("PodLead", fields: [leadEmployeeId], references: [id], onDelete: SetNull)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+}
+
+model Employee {
+  id                    String                 @id @default(cuid())
+  name                  String
+  email                 String                 @unique
+  podId                 String?
+  isPodLead             Boolean                @default(false)
+  active                Boolean                @default(true)
+  maxConsecutiveDays    Int                    @default(6)
+  weeklyOffsPerWeek     Int                    @default(1)
+  pod                   Pod?                   @relation(fields: [podId], references: [id], onDelete: SetNull)
+  leadsPod              Pod[]                  @relation("PodLead")
+  preferences           EmployeePreference?
+  assignments           Assignment[]
+  leaves                Leave[]
+  rosterEntries         RosterEntry[]
+  notifications         Notification[]
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  @@index([podId, active])
+}
+
+model EmployeePreference {
+  employeeId        String   @id
+  preferredOffWeekdays Int[] @default([])
+  avoidDays        Int[]    @default([])
+  notes            String?
+  employee         Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Brand {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  active      Boolean      @default(true)
+  processes   Process[]
+  holidays    Holiday[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Process {
+  id             String          @id @default(cuid())
+  brandId        String
+  name           String
+  calendarType   CalendarType
+  active         Boolean         @default(true)
+  brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  coverageRules  CoverageRule[]
+  assignments    Assignment[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  @@unique([brandId, name])
+  @@index([brandId, active])
+}
+
+model CoverageRule {
+  id          String   @id @default(cuid())
+  processId   String
+  weekday     Int?
+  dateFrom    DateTime? @db.Date
+  dateTo      DateTime? @db.Date
+  minStaff    Int
+  priority    Int      @default(0)
+  process     Process  @relation(fields: [processId], references: [id], onDelete: Cascade)
+  @@index([processId, weekday])
+  @@index([processId, dateFrom, dateTo])
+}
+
+model Assignment {
+  id             String         @id @default(cuid())
+  employeeId     String
+  processId      String
+  role           AssignmentRole @default(PRIMARY)
+  allocationPct  Int            @default(100)
+  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  process        Process        @relation(fields: [processId], references: [id], onDelete: Cascade)
+  @@unique([employeeId, processId])
+  @@index([processId, role])
+}
+
+model Holiday {
+  id        String       @id @default(cuid())
+  date      DateTime     @db.Date
+  name      String
+  scope     HolidayScope @default(GLOBAL)
+  brandId   String?
+  brand     Brand?       @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  @@index([date, scope])
+  @@index([brandId, date])
+}
+
+model Leave {
+  id          String      @id @default(cuid())
+  employeeId  String
+  dateFrom    DateTime    @db.Date
+  dateTo      DateTime    @db.Date
+  type        LeaveType
+  status      LeaveStatus @default(PENDING)
+  employee    Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  @@index([employeeId, status, dateFrom, dateTo])
+}
+
+model RosterVersion {
+  id              String          @id @default(cuid())
+  month           String
+  version         Int             @default(1)
+  status          RosterStatus    @default(DRAFT)
+  createdBy       String
+  generationMeta  Json?
+  entries         RosterEntry[]
+  changeLogs      ChangeLog[]
+  notifications   Notification[]
+  compliance      ComplianceIssueSnapshot?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  @@unique([month, version])
+  @@index([month, status])
+}
+
+model RosterEntry {
+  id               String        @id @default(cuid())
+  rosterVersionId  String
+  employeeId       String
+  date             DateTime      @db.Date
+  status           EntryStatus
+  locked           Boolean       @default(false)
+  source           EntrySource   @default(GENERATED)
+  rosterVersion    RosterVersion @relation(fields: [rosterVersionId], references: [id], onDelete: Cascade)
+  employee         Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  @@unique([rosterVersionId, employeeId, date])
+  @@index([rosterVersionId, date])
+  @@index([employeeId, date])
+}
+
+model ChangeLog {
+  id               String        @id @default(cuid())
+  rosterVersionId  String
+  actor            String
+  action           String
+  before           Json?
+  after            Json?
+  rosterVersion    RosterVersion @relation(fields: [rosterVersionId], references: [id], onDelete: Cascade)
+  createdAt        DateTime      @default(now())
+  @@index([rosterVersionId, createdAt])
+}
+
+model Notification {
+  id                   String        @id @default(cuid())
+  userRole             String
+  recipientEmployeeId  String?
+  rosterVersionId      String?
+  type                 String
+  title                String
+  body                 String
+  link                 String?
+  readAt               DateTime?
+  recipient            Employee?     @relation(fields: [recipientEmployeeId], references: [id], onDelete: Cascade)
+  rosterVersion        RosterVersion? @relation(fields: [rosterVersionId], references: [id], onDelete: Cascade)
+  createdAt            DateTime      @default(now())
+  @@index([recipientEmployeeId, readAt, createdAt])
+  @@index([rosterVersionId, type])
+}
+
+model ComplianceIssueSnapshot {
+  rosterVersionId  String        @id
+  issues           Json
+  computedAt       DateTime      @default(now())
+  rosterVersion    RosterVersion @relation(fields: [rosterVersionId], references: [id], onDelete: Cascade)
+}
