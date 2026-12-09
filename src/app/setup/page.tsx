@@ -24,6 +24,15 @@ export default function SetupPage() {
   const [leaveEmployee, setLeaveEmployee] = useState(roster.employeeId);
   const [leaveFrom, setLeaveFrom] = useState("2027-01-18");
   const [leaveTo, setLeaveTo] = useState("2027-01-18");
+  const [employeeName, setEmployeeName] = useState("");
+  const [employeePodId, setEmployeePodId] = useState(roster.pods[0]?.id ?? "");
+  const [podName, setPodName] = useState("");
+  const [podLeadId, setPodLeadId] = useState(roster.config?.employees[0]?.id ?? "");
+  const [preferredEmployee, setPreferredEmployee] = useState(roster.employeeId);
+  const [preferredOff, setPreferredOff] = useState("6");
+  const [avoidDay, setAvoidDay] = useState("1");
+  const [ruleDateFrom, setRuleDateFrom] = useState("");
+  const [ruleDateTo, setRuleDateTo] = useState("");
 
   if (!config) return null;
 
@@ -38,6 +47,18 @@ export default function SetupPage() {
       </div>
 
       <section className="grid gap-4 lg:grid-cols-2">
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `e${Date.now()}`; roster.updateConfig((current, brands) => ({ brands, config: { ...current, employees: [...current.employees, { id, name: employeeName || "New employee", pod_id: employeePodId || null, active: true, max_consecutive_days: 6, weekly_offs_per_week: 1 }] } }), `Added employee ${employeeName || "New employee"}.`); setEmployeeName(""); }}>
+          <h3 className="font-semibold">Add employee</h3>
+          <input aria-label="Employee name" required value={employeeName} onChange={(event) => setEmployeeName(event.target.value)} placeholder="Employee name" className="mt-3 w-full rounded-lg border px-3 py-2" />
+          <select aria-label="Employee pod" value={employeePodId} onChange={(event) => setEmployeePodId(event.target.value)} className="mt-2 w-full rounded-lg border px-3 py-2"><option value="">No pod</option>{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>
+          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add employee</button>
+        </form>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `pod${Date.now()}`; roster.updatePods([...roster.pods, { id, name: podName || "New pod", lead_employee_id: podLeadId }]); setPodName(""); }}>
+          <h3 className="font-semibold">Add pod</h3>
+          <input aria-label="Pod name" required value={podName} onChange={(event) => setPodName(event.target.value)} placeholder="Pod name" className="mt-3 w-full rounded-lg border px-3 py-2" />
+          <select aria-label="Pod lead" value={podLeadId} onChange={(event) => setPodLeadId(event.target.value)} className="mt-2 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
+          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add pod</button>
+        </form>
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `b${Date.now()}`; roster.updateConfig((current, brands) => ({ brands: [...brands, { id, name: brandName || "New brand" }], config: current }), `Added brand ${brandName || "New brand"}.`); setBrandName(""); }}>
           <h3 className="font-semibold">Add brand</h3>
           <input aria-label="Brand name" value={brandName} onChange={(event) => setBrandName(event.target.value)} placeholder="Brand name" className="mt-3 w-full rounded-lg border px-3 py-2" />
@@ -57,11 +78,19 @@ export default function SetupPage() {
           <div className="mt-2 flex gap-2"><select aria-label="Assignment role" value={assignRole} onChange={(event) => setAssignRole(event.target.value as typeof assignRole)} className="rounded-lg border px-3 py-2"><option value="PRIMARY">PRIMARY</option><option value="BACKUP">BACKUP</option></select><input aria-label="Allocation percent" type="number" value={allocation} onChange={(event) => setAllocation(Number(event.target.value))} className="w-24 rounded-lg border px-3 py-2" /></div>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add assignment</button>
         </form>
-        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, coverage_rules: [...current.coverage_rules, { process_id: ruleProcess, min_staff: ruleMin, weekday: ruleWeekday === "" ? null : Number(ruleWeekday), date_from: null, date_to: null, priority: 1 }] } }), `Added coverage rule for ${ruleProcess}.`); }}>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, coverage_rules: [...current.coverage_rules, { process_id: ruleProcess, min_staff: ruleMin, weekday: ruleDateFrom || ruleDateTo ? null : ruleWeekday === "" ? null : Number(ruleWeekday), date_from: ruleDateFrom || null, date_to: ruleDateTo || null, priority: ruleDateFrom || ruleDateTo ? 2 : 1 }] } }), `Added coverage rule for ${ruleProcess}.`); setRuleDateFrom(""); setRuleDateTo(""); }}>
           <h3 className="font-semibold">Add coverage rule</h3>
           <select aria-label="Rule process" value={ruleProcess} onChange={(event) => setRuleProcess(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.processes.map((process) => <option key={process.id} value={process.id}>{process.id}</option>)}</select>
-          <div className="mt-2 flex gap-2"><input aria-label="Minimum staff" type="number" value={ruleMin} onChange={(event) => setRuleMin(Number(event.target.value))} className="w-24 rounded-lg border px-3 py-2" /><select aria-label="Weekday" value={ruleWeekday} onChange={(event) => setRuleWeekday(event.target.value)} className="rounded-lg border px-3 py-2"><option value="">Any day</option><option value="0">Monday</option><option value="6">Sunday</option></select></div>
+          <div className="mt-2 flex gap-2"><input aria-label="Minimum staff" type="number" min="0" value={ruleMin} onChange={(event) => setRuleMin(Number(event.target.value))} className="w-24 rounded-lg border px-3 py-2" /><select aria-label="Weekday" value={ruleWeekday} onChange={(event) => setRuleWeekday(event.target.value)} className="rounded-lg border px-3 py-2"><option value="">Any day</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></div>
+          <div className="mt-2 flex gap-2"><input aria-label="Rule date from" type="date" value={ruleDateFrom} onChange={(event) => setRuleDateFrom(event.target.value)} className="w-full rounded-lg border px-3 py-2" /><input aria-label="Rule date to" type="date" value={ruleDateTo} onChange={(event) => setRuleDateTo(event.target.value)} className="w-full rounded-lg border px-3 py-2" /></div>
+          <p className="mt-1 text-xs text-slate-500">Set a date range for a date override; leave dates blank for weekday or default rules.</p>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add rule</button>
+        </form>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, preferences: [...current.preferences.filter((item) => item.employee_id !== preferredEmployee), { employee_id: preferredEmployee, preferred_off_weekdays: [Number(preferredOff)], avoid_weekdays: [Number(avoidDay)] }] } }), `Updated weekly-off preferences for ${preferredEmployee}.`); }}>
+          <h3 className="font-semibold">Employee preferences</h3>
+          <select aria-label="Preference employee" value={preferredEmployee} onChange={(event) => setPreferredEmployee(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
+          <div className="mt-2 flex gap-2"><select aria-label="Preferred off weekday" value={preferredOff} onChange={(event) => setPreferredOff(event.target.value)} className="w-full rounded-lg border px-3 py-2">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} preferred off</option>)}</select><select aria-label="Avoid work weekday" value={avoidDay} onChange={(event) => setAvoidDay(event.target.value)} className="w-full rounded-lg border px-3 py-2">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} avoid</option>)}</select></div>
+          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Save preferences</button>
         </form>
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, holidays: [...current.holidays, { date: holidayDate, name: holidayName, scope: holidayBrand ? "BRAND" : "GLOBAL", brand_id: holidayBrand || null }] } }), `Added holiday ${holidayName}.`); }}>
           <h3 className="font-semibold">Add holiday</h3>

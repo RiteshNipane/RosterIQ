@@ -3,9 +3,9 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { callEngine } from "./engine-client";
 import type {
-  AppRole, Assignment, Brand, Candidate, ChangeLogItem, CoverageRule, DemoGap, DemoPayload, Employee,
-  EngineConfig, Entry, EntryStatus, Holiday, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision,
-  Preference, Process, RosterStatus, VersionSnapshot
+  AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload,
+  EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision,
+  RosterStatus, VersionSnapshot
 } from "./types";
 
 type RosterApi = {
@@ -45,6 +45,7 @@ type RosterApi = {
   applyCandidate: (issue: Issue, candidate: Candidate) => Promise<void>;
   runWhatIf: () => Promise<void>;
   updateConfig: (recipe: (config: EngineConfig, brands: Brand[]) => { config: EngineConfig; brands: Brand[] }, message: string) => void;
+  updatePods: (pods: Pod[]) => void;
   regenerateSetup: () => Promise<void>;
   decideLeave: (leave: Leave, decision: "APPROVED" | "REJECTED") => Promise<void>;
   requestLeave: (leave: Leave) => Promise<void>;
@@ -300,6 +301,15 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     setToast(`${message} Regenerate to rebuild the draft.`);
   }
 
+  function updatePods(nextPods: Pod[]) {
+    setPods(nextPods);
+    setDecisions((current) => {
+      const existing = new Map(current.map((item) => [item.pod_id, item]));
+      return nextPods.map((pod) => existing.get(pod.id) ?? { pod_id: pod.id, status: "PENDING", comment: "" });
+    });
+    log("setup", `Updated pods (${nextPods.length} total).`);
+  }
+
   async function regenerateSetup() {
     await generate();
   }
@@ -405,7 +415,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const value: RosterApi = {
     ready, busy, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, issues, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, dismissToast: () => setToast(""),
-    generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, runWhatIf, updateConfig, regenerateSetup,
+    generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, runWhatIf, updateConfig, updatePods, regenerateSetup,
     decideLeave, requestLeave, submitForApproval, reviewPod, publish, visibleNotices, actor,
     markAllRead: () => setNotices((current) => current.map((notice) => visibleNotices.some((item) => item.id === notice.id) ? { ...notice, read: true } : notice)),
     markRead: (id: string) => setNotices((current) => current.map((notice) => notice.id === id ? { ...notice, read: true } : notice))
