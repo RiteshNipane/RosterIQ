@@ -24,7 +24,12 @@ export async function POST(request: Request) {
   try {
     const payload = await request.text();
     const remoteUrl = process.env.ROSTERIQ_ENGINE_URL?.replace(/\/$/, "");
-    const vercelHost = process.env.VERCEL_URL?.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    // Deployment-specific VERCEL_URL hosts can require Vercel SSO and reject
+    // server-to-server calls. In production, call the stable project domain.
+    const projectHost = process.env.VERCEL_ENV === "production"
+      ? process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL
+      : process.env.VERCEL_URL ?? process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    const vercelHost = projectHost?.replace(/^https?:\/\//, "").replace(/\/$/, "");
     const engineUrl = remoteUrl ?? (vercelHost ? `https://${vercelHost}/api` : undefined);
     if (engineUrl) {
       const apiKey = process.env.ROSTERIQ_ENGINE_API_KEY;
