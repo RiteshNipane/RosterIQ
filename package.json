@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:engine": "python -m engine.server",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
     "test": "python -m unittest discover -s engine/tests -v",
