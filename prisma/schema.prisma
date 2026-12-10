@@ -85,6 +85,7 @@ model Employee {
   pod                Pod?                @relation(fields: [podId], references: [id], onDelete: SetNull)
   leadsPod           Pod[]               @relation("PodLead")
   preferences        EmployeePreference?
+  credential         EmployeeCredential?
   user               User?
   assignments        Assignment[]
   leaves             Leave[]
@@ -102,6 +103,15 @@ model EmployeePreference {
   avoidDays            Int[]    @default([])
   notes                String?
   employee             Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model EmployeeCredential {
+  employeeId     String    @id
+  passwordHash   String    @db.Text
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  updatedAt      DateTime  @updatedAt
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 }
 
 model Brand {

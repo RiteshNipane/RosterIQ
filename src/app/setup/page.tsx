@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { FormEvent } from "react";
 import { useRoster } from "@/lib/roster-context";
 import type { Leave } from "@/lib/types";
 
@@ -36,8 +37,42 @@ export default function SetupPage() {
   const [employeeEmail, setEmployeeEmail] = useState("");
   const [linkedEmployeeId, setLinkedEmployeeId] = useState(roster.config?.employees[0]?.id ?? "");
   const [linkedEmployeeEmail, setLinkedEmployeeEmail] = useState("");
+  const [passwordEmployeeId, setPasswordEmployeeId] = useState(roster.config?.employees[0]?.id ?? "");
+  const [employeePassword, setEmployeePassword] = useState("");
+  const [passwordConfirmation, setPasswordConfirmation] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
 
   if (!config) return null;
+  const effectivePasswordEmployeeId = config.employees.find((employee) => employee.id === passwordEmployeeId && employee.active)?.id
+    ?? config.employees.find((employee) => employee.active)?.id
+    ?? "";
+
+  async function handleSetEmployeePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordMessage("");
+    if (employeePassword !== passwordConfirmation) {
+      setPasswordMessage("The passwords do not match.");
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      const response = await fetch("/api/employee-credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ employeeId: effectivePasswordEmployeeId, password: employeePassword })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Could not set this employee password.");
+      setPasswordMessage("Password saved. Share the roster email and temporary password with the employee directly.");
+      setEmployeePassword("");
+      setPasswordConfirmation("");
+    } catch (reason) {
+      setPasswordMessage(reason instanceof Error ? reason.message : "Could not set this employee password.");
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -62,8 +97,19 @@ export default function SetupPage() {
           <select aria-label="Existing employee" value={linkedEmployeeId} onChange={(event) => setLinkedEmployeeId(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}{employee.email ? ` · ${employee.email}` : ""}</option>)}</select>
           <input aria-label="Existing employee sign-in email" type="email" required value={linkedEmployeeEmail} onChange={(event) => setLinkedEmployeeEmail(event.target.value)} placeholder="Google sign-in email" className="mt-2 w-full rounded-lg border px-3 py-2" />
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Save account link</button>
-          <p className="mt-2 text-xs text-slate-500">The employee signs in with this exact Google account. Pod lead access follows the pod lead assignment.</p>
+          <p className="mt-2 text-xs text-slate-500">Google sign-in uses this exact account. Email/password sign-in uses the roster email and a password set below.</p>
         </form>
+        {roster.role === "OPS_MANAGER" && <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => void handleSetEmployeePassword(event)}>
+          <h3 className="font-semibold">Set employee sign-in password</h3>
+          <p className="mt-1 text-xs leading-5 text-slate-500">Choose an employee and set a temporary password. Their roster email is the username; no email is sent.</p>
+          <select aria-label="Employee for password setup" value={effectivePasswordEmployeeId} onChange={(event) => setPasswordEmployeeId(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">
+            {config.employees.filter((employee) => employee.active).map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.email}</option>)}
+          </select>
+          <input aria-label="Temporary password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={employeePassword} onChange={(event) => setEmployeePassword(event.target.value)} placeholder="At least 12 characters" className="mt-2 w-full rounded-lg border px-3 py-2" />
+          <input aria-label="Confirm temporary password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} placeholder="Confirm temporary password" className="mt-2 w-full rounded-lg border px-3 py-2" />
+          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white disabled:opacity-50" disabled={passwordSaving || !effectivePasswordEmployeeId}>{passwordSaving ? "Saving…" : "Set password"}</button>
+          {passwordMessage && <p className="mt-2 text-sm" role="status">{passwordMessage}</p>}
+        </form>}
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `pod${Date.now()}`; roster.updatePods([...roster.pods, { id, name: podName || "New pod", lead_employee_id: podLeadId }]); setPodName(""); }}>
           <h3 className="font-semibold">Add pod</h3>
           <input aria-label="Pod name" required value={podName} onChange={(event) => setPodName(event.target.value)} placeholder="Pod name" className="mt-3 w-full rounded-lg border px-3 py-2" />

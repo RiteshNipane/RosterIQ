@@ -29,8 +29,8 @@ function download(filename: string, content: string, type: string) {
 export function Workspace() {
   const roster = useRoster();
   const [view, setView] = useState<View>("company");
-  const [brandId, setBrandId] = useState(roster.demoGap?.brand_id ?? roster.brands[0]?.id ?? "");
-  const [processId, setProcessId] = useState(roster.demoGap?.process_id ?? "");
+  const [brandId, setBrandId] = useState("");
+  const [processId, setProcessId] = useState("");
   const [selected, setSelected] = useState<{ employeeId: string; date: string } | null>(null);
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -47,13 +47,15 @@ export function Workspace() {
   const entryMap = useMemo(() => new Map(roster.entries.map((entry) => [`${entry.employee_id}|${entry.date}`, entry])), [roster.entries]);
   const brandName = new Map(roster.brands.map((brand) => [brand.id, brand.name]));
   const processName = new Map(config.processes.map((process) => [process.id, `${brandName.get(process.brand_id) ?? process.brand_id} · ${process.name}`]));
+  const brandProcessIds = new Set(config.processes.filter((process) => !brandId || process.brand_id === brandId).map((process) => process.id));
 
   const employees = config.employees.filter((employee) => {
-    if (roster.role === "EMPLOYEE") return employee.id === roster.employeeId;
-    if (roster.role === "POD_LEAD" || view === "pod") return employee.pod_id === roster.podId;
-    if (view === "employee") return employee.id === roster.employeeId;
-    if (view === "brand") return config.assignments.some((assignment) => assignment.employee_id === employee.id && config.processes.some((process) => process.id === assignment.process_id && process.brand_id === brandId));
-    if (view === "process") return config.assignments.some((assignment) => assignment.employee_id === employee.id && assignment.process_id === processId);
+    if (roster.role === "EMPLOYEE" && employee.id !== roster.employeeId) return false;
+    if (roster.role === "POD_LEAD" && employee.pod_id !== roster.podId) return false;
+    if (roster.role === "OPS_MANAGER" && view === "pod" && employee.pod_id !== roster.podId) return false;
+    if (view === "employee" && employee.id !== roster.employeeId) return false;
+    if (brandId && !config.assignments.some((assignment) => assignment.employee_id === employee.id && brandProcessIds.has(assignment.process_id))) return false;
+    if (processId && !config.assignments.some((assignment) => assignment.employee_id === employee.id && assignment.process_id === processId)) return false;
     return true;
   });
 
@@ -97,7 +99,7 @@ export function Workspace() {
     download(`rosteriq-${roster.month}.xls`, xml, "application/vnd.ms-excel");
   }
 
-  const brandProcesses = config.processes.filter((process) => process.brand_id === brandId);
+  const brandProcesses = config.processes.filter((process) => !brandId || process.brand_id === brandId);
   const gapDates = new Set(roster.issues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
 
   return (
@@ -125,12 +127,13 @@ export function Workspace() {
 
       <div className="flex flex-wrap items-center gap-2">
         {(["company", "pod", "brand", "process", "employee"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded-full px-3 py-1.5 text-xs capitalize ${view === item ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{item}</button>)}
-        <select aria-label="Brand filter" value={brandId} onChange={(event) => setBrandId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm">{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
-        <select aria-label="Process filter" value={processId} onChange={(event) => setProcessId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All processes</option>{config.processes.map((process) => <option key={process.id} value={process.id}>{processName.get(process.id)}</option>)}</select>
+        <select aria-label="Company selection" value={brandId} onChange={(event) => { setBrandId(event.target.value); setProcessId(""); }} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All companies</option>{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
+        <select aria-label="Process filter" value={processId} onChange={(event) => setProcessId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All processes</option>{brandProcesses.map((process) => <option key={process.id} value={process.id}>{processName.get(process.id)}</option>)}</select>
       </div>
+      <p className="text-xs text-slate-500">Showing {employees.length} employees · {brandId ? brandName.get(brandId) : "all companies"}</p>
 
       {view === "brand" && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
-        <h3 className="font-semibold">{brandName.get(brandId)} coverage</h3>
+        <h3 className="font-semibold">{brandId ? brandName.get(brandId) : "All companies"} coverage</h3>
         <div className="mt-3 space-y-2">
           {brandProcesses.map((process) => {
             const assigned = config.assignments.filter((assignment) => assignment.process_id === process.id);
