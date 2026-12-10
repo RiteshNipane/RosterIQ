@@ -4,6 +4,7 @@ out/
 coverage/
 *.tsbuildinfo
 .env
+.env.txt
 .env.local
 .env.development
 .env.production
