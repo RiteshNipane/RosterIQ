@@ -8,10 +8,20 @@ import { prisma } from "@/lib/prisma";
 const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
 const allowedEmails = new Set((process.env.AUTH_ALLOWED_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean));
 
+// Production was still sending this mistyped ID. Normalize it until the
+// Vercel environment variable is corrected. The client ID is public; its
+// matching secret remains in the deployment environment.
+const mistypedGoogleClientId = "613752298640-h7b7h2apkbcjn39tvd0das1bbtppd9j4.apps.googleusercontent.com";
+const correctGoogleClientId = "613752298640-h7b7h2apkbcjn39tyd0das1bbtppd9j4.apps.googleusercontent.com";
+const configuredGoogleClientId = process.env.AUTH_GOOGLE_ID?.trim();
+const googleClientId = configuredGoogleClientId === mistypedGoogleClientId
+  ? correctGoogleClientId
+  : configuredGoogleClientId || correctGoogleClientId;
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   adapter: PrismaAdapter(prisma),
-  providers: [Google],
+  providers: [Google({ clientId: googleClientId, clientSecret: process.env.AUTH_GOOGLE_SECRET })],
   callbacks: {
     ...authConfig.callbacks,
     async signIn({ user }) {
