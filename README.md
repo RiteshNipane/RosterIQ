@@ -2,6 +2,10 @@
 
 **Rosters that prove their own coverage.**
 
+[![Watch the RosterIQ demo (3:31)](docs/demo-preview.gif)](docs/demo.mp4)
+
+[▶ Watch the full captioned demo (3:31)](docs/demo.mp4)
+
 RosterIQ is a roster planning prototype for teams that cover multiple brands and operating processes. Its deterministic scheduling engine is written in Python; the Next.js app is a thin browser UI and the Prisma schema describes the PostgreSQL persistence model.
 
 **Live URL:** [roster-iq-ten.vercel.app](https://roster-iq-ten.vercel.app/)
