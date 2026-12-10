@@ -16,6 +16,8 @@ export default function SetupPage() {
   const [assignProcess, setAssignProcess] = useState("p01-cs");
   const [assignRole, setAssignRole] = useState<"PRIMARY" | "BACKUP">("BACKUP");
   const [allocation, setAllocation] = useState(10);
+  const [editingAssignmentKey, setEditingAssignmentKey] = useState("");
+  const [assignmentMessage, setAssignmentMessage] = useState("");
   const [ruleProcess, setRuleProcess] = useState("p21-ndr");
   const [ruleMin, setRuleMin] = useState(2);
   const [ruleWeekday, setRuleWeekday] = useState("0");
@@ -31,7 +33,7 @@ export default function SetupPage() {
   const [podLeadId, setPodLeadId] = useState(roster.config?.employees[0]?.id ?? "");
   const [preferredEmployee, setPreferredEmployee] = useState(roster.employeeId);
   const [preferredOff, setPreferredOff] = useState("6");
-  const [avoidDay, setAvoidDay] = useState("1");
+  const [avoidDay, setAvoidDay] = useState("");
   const [ruleDateFrom, setRuleDateFrom] = useState("");
   const [ruleDateTo, setRuleDateTo] = useState("");
   const [employeeEmail, setEmployeeEmail] = useState("");
@@ -44,6 +46,52 @@ export default function SetupPage() {
   const [passwordSaving, setPasswordSaving] = useState(false);
 
   if (!config) return null;
+  function saveAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAssignmentMessage("");
+    if (!config) return;
+    if (!Number.isInteger(allocation) || allocation < 1 || allocation > 100) {
+      setAssignmentMessage("Allocation must be a whole number from 1 to 100.");
+      return;
+    }
+    const oldKey = editingAssignmentKey;
+    const [oldEmployeeId, oldProcessId] = oldKey ? oldKey.split("|") : ["", ""];
+    const duplicate = config.assignments.some((assignment) =>
+      assignment.employee_id === assignEmployee && assignment.process_id === assignProcess
+      && !(assignment.employee_id === oldEmployeeId && assignment.process_id === oldProcessId)
+    );
+    if (duplicate) {
+      setAssignmentMessage("This employee already has an assignment for that process. Edit the existing row instead.");
+      return;
+    }
+    const assignment = { employee_id: assignEmployee, process_id: assignProcess, role: assignRole, allocation_pct: allocation };
+    roster.updateConfig((current, brands) => ({
+      brands,
+      config: { ...current, assignments: [...current.assignments.filter((item) => item.employee_id !== oldEmployeeId || item.process_id !== oldProcessId), assignment] }
+    }), `${oldKey ? "Updated" : "Added"} assignment for ${assignEmployee} on ${assignProcess}.`);
+    setEditingAssignmentKey("");
+    setAssignmentMessage("Assignment saved. Regenerate the draft to apply this staffing change.");
+  }
+  function editAssignment(employeeId: string, processId: string) {
+    if (!config) return;
+    const assignment = config.assignments.find((item) => item.employee_id === employeeId && item.process_id === processId);
+    if (!assignment) return;
+    setEditingAssignmentKey(`${employeeId}|${processId}`);
+    setAssignEmployee(assignment.employee_id);
+    setAssignProcess(assignment.process_id);
+    setAssignRole(assignment.role);
+    setAllocation(assignment.allocation_pct);
+    setAssignmentMessage("");
+  }
+  function removeAssignment(employeeId: string, processId: string) {
+    if (!config) return;
+    roster.updateConfig((current, brands) => ({
+      brands,
+      config: { ...current, assignments: current.assignments.filter((item) => item.employee_id !== employeeId || item.process_id !== processId) }
+    }), `Removed assignment for ${employeeId} from ${processId}.`);
+    if (editingAssignmentKey === `${employeeId}|${processId}`) setEditingAssignmentKey("");
+    setAssignmentMessage("Assignment removed. Regenerate the draft to apply this staffing change.");
+  }
   const effectivePasswordEmployeeId = config.employees.find((employee) => employee.id === passwordEmployeeId && employee.active)?.id
     ?? config.employees.find((employee) => employee.active)?.id
     ?? "";
@@ -128,12 +176,13 @@ export default function SetupPage() {
           <select aria-label="Calendar type" value={calendar} onChange={(event) => setCalendar(event.target.value as typeof calendar)} className="mt-2 w-full rounded-lg border px-3 py-2"><option value="ALL_365">ALL_365</option><option value="DAILY_EXCEPT_HOLIDAYS">DAILY_EXCEPT_HOLIDAYS</option><option value="SUNDAYS_AND_HOLIDAYS_OFF">SUNDAYS_AND_HOLIDAYS_OFF</option></select>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add process</button>
         </form>
-        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, assignments: [...current.assignments, { employee_id: assignEmployee, process_id: assignProcess, role: assignRole, allocation_pct: allocation }] } }), `Assigned ${assignEmployee} to ${assignProcess}.`); }}>
-          <h3 className="font-semibold">Add assignment</h3>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={saveAssignment}>
+          <h3 className="font-semibold">{editingAssignmentKey ? "Edit assignment" : "Add assignment"}</h3>
           <select aria-label="Assignment employee" value={assignEmployee} onChange={(event) => setAssignEmployee(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
           <select aria-label="Assignment process" value={assignProcess} onChange={(event) => setAssignProcess(event.target.value)} className="mt-2 w-full rounded-lg border px-3 py-2">{config.processes.map((process) => <option key={process.id} value={process.id}>{process.id} {process.name}</option>)}</select>
-          <div className="mt-2 flex gap-2"><select aria-label="Assignment role" value={assignRole} onChange={(event) => setAssignRole(event.target.value as typeof assignRole)} className="rounded-lg border px-3 py-2"><option value="PRIMARY">PRIMARY</option><option value="BACKUP">BACKUP</option></select><input aria-label="Allocation percent" type="number" value={allocation} onChange={(event) => setAllocation(Number(event.target.value))} className="w-24 rounded-lg border px-3 py-2" /></div>
-          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add assignment</button>
+          <div className="mt-2 flex gap-2"><select aria-label="Assignment role" value={assignRole} onChange={(event) => setAssignRole(event.target.value as typeof assignRole)} className="rounded-lg border px-3 py-2"><option value="PRIMARY">PRIMARY</option><option value="BACKUP">BACKUP</option></select><input aria-label="Allocation percent" type="number" min="1" max="100" step="1" value={allocation} onChange={(event) => setAllocation(Number(event.target.value))} className="w-24 rounded-lg border px-3 py-2" /></div>
+          <div className="mt-3 flex flex-wrap gap-2"><button className="rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>{editingAssignmentKey ? "Save assignment" : "Add assignment"}</button>{editingAssignmentKey && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => setEditingAssignmentKey("")}>Cancel edit</button>}</div>
+          {assignmentMessage && <p className="mt-2 text-xs text-slate-600" role="status">{assignmentMessage}</p>}
         </form>
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, coverage_rules: [...current.coverage_rules, { process_id: ruleProcess, min_staff: ruleMin, weekday: ruleDateFrom || ruleDateTo ? null : ruleWeekday === "" ? null : Number(ruleWeekday), date_from: ruleDateFrom || null, date_to: ruleDateTo || null, priority: ruleDateFrom || ruleDateTo ? 2 : 1 }] } }), `Added coverage rule for ${ruleProcess}.`); setRuleDateFrom(""); setRuleDateTo(""); }}>
           <h3 className="font-semibold">Add coverage rule</h3>
@@ -143,10 +192,10 @@ export default function SetupPage() {
           <p className="mt-1 text-xs text-slate-500">Set a date range for a date override; leave dates blank for weekday or default rules.</p>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add rule</button>
         </form>
-        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, preferences: [...current.preferences.filter((item) => item.employee_id !== preferredEmployee), { employee_id: preferredEmployee, preferred_off_weekdays: [Number(preferredOff)], avoid_weekdays: [Number(avoidDay)] }] } }), `Updated weekly-off preferences for ${preferredEmployee}.`); }}>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, preferences: [...current.preferences.filter((item) => item.employee_id !== preferredEmployee), { employee_id: preferredEmployee, preferred_off_weekdays: [Number(preferredOff)], avoid_weekdays: avoidDay === "" ? [] : [Number(avoidDay)] }] } }), `Updated weekly-off preferences for ${preferredEmployee}.`); }}>
           <h3 className="font-semibold">Employee preferences</h3>
           <select aria-label="Preference employee" value={preferredEmployee} onChange={(event) => setPreferredEmployee(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
-          <div className="mt-2 flex gap-2"><select aria-label="Preferred off weekday" value={preferredOff} onChange={(event) => setPreferredOff(event.target.value)} className="w-full rounded-lg border px-3 py-2">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} preferred off</option>)}</select><select aria-label="Avoid work weekday" value={avoidDay} onChange={(event) => setAvoidDay(event.target.value)} className="w-full rounded-lg border px-3 py-2">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} avoid</option>)}</select></div>
+          <div className="mt-2 flex gap-2"><select aria-label="Preferred off weekday" value={preferredOff} onChange={(event) => setPreferredOff(event.target.value)} className="w-full rounded-lg border px-3 py-2">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} preferred off</option>)}</select><select aria-label="Avoid work weekday" value={avoidDay} onChange={(event) => setAvoidDay(event.target.value)} className="w-full rounded-lg border px-3 py-2"><option value="">No avoid day</option>{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, index) => <option key={name} value={index}>{name} avoid</option>)}</select></div>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Save preferences</button>
         </form>
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, holidays: [...current.holidays, { date: holidayDate, name: holidayName, scope: holidayBrand ? "BRAND" : "GLOBAL", brand_id: holidayBrand || null }] } }), `Added holiday ${holidayName}.`); }}>
@@ -164,6 +213,21 @@ export default function SetupPage() {
           <div className="mt-2 flex gap-2"><input aria-label="Leave from" value={leaveFrom} onChange={(event) => setLeaveFrom(event.target.value)} className="w-full rounded-lg border px-3 py-2" /><input aria-label="Leave to" value={leaveTo} onChange={(event) => setLeaveTo(event.target.value)} className="w-full rounded-lg border px-3 py-2" /></div>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white">Request leave</button>
         </form>
+      </section>
+
+      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-semibold">Assignments · {config.assignments.length}</h3><p className="text-xs text-slate-500">Add, edit role or allocation, and remove staffing links. Regenerate the draft after changes.</p></div>
+        <div className="mt-3 max-h-[28rem] overflow-auto rounded-xl border border-emerald-950/10">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 bg-canvas text-xs text-slate-500"><tr><th className="px-3 py-2">Employee</th><th className="px-3 py-2">Process</th><th className="px-3 py-2">Role</th><th className="px-3 py-2">Allocation</th><th className="px-3 py-2">Actions</th></tr></thead>
+            <tbody>{config.assignments.map((assignment) => <tr key={`${assignment.employee_id}|${assignment.process_id}`} className="border-t border-emerald-950/10">
+              <td className="px-3 py-2">{config.employees.find((employee) => employee.id === assignment.employee_id)?.name ?? assignment.employee_id}</td>
+              <td className="px-3 py-2">{config.processes.find((process) => process.id === assignment.process_id)?.name ?? assignment.process_id}</td>
+              <td className="px-3 py-2">{assignment.role}</td><td className="px-3 py-2">{assignment.allocation_pct}%</td>
+              <td className="px-3 py-2"><div className="flex gap-2"><button type="button" disabled={roster.role !== "OPS_MANAGER"} className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={() => editAssignment(assignment.employee_id, assignment.process_id)}>Edit</button><button type="button" disabled={roster.role !== "OPS_MANAGER"} className="rounded border border-rose-200 px-2 py-1 text-xs text-rose-800 disabled:opacity-50" onClick={() => removeAssignment(assignment.employee_id, assignment.process_id)}>Remove</button></div></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
       </section>
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4">

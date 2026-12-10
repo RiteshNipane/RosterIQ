@@ -10,6 +10,7 @@ from .compare import compare_plans
 from .generate import generate_roster
 from .regenerate import regenerate
 from .resolution import Candidate, apply_resolution, suggest_resolutions
+from .validate import EngineIndex
 from .types import Issue, config_from_dict, entry_from_dict
 from .validate import validate
 from .workflow import can_publish, notify, publish_blockers
@@ -60,6 +61,27 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             preference_weight=float(payload.get("preference_weight", 1)),
             fairness_weight=float(payload.get("fairness_weight", 1)),
         ))
+    if op == "coverage":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        idx = EngineIndex(config)
+        status_by_person_day = {(entry.employee_id, entry.date): entry.status for entry in entries}
+        coverage = []
+        for process in idx.active_processes:
+            assigned_ids = sorted({assignment.employee_id for assignment in idx.assignments_by_proc[process.id]})
+            for day in idx.dates:
+                working_ids = [
+                    employee_id for employee_id in assigned_ids
+                    if status_by_person_day.get((employee_id, day)) == "WORK"
+                ]
+                coverage.append({
+                    "process_id": process.id,
+                    "date": day,
+                    "required_staff": idx.req_cache[(process.id, day)],
+                    "working_staff": len(working_ids),
+                    "working_employee_ids": working_ids,
+                })
+        return {"coverage": coverage}
     if op == "validate":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]

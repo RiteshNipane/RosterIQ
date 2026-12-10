@@ -64,7 +64,7 @@ Browser (Next.js) ── HTTP/JSON ── Python engine server
 
 ## Review against the original brief
 
-The live workspace was checked against the supplied DataStraw internship assessment PDF. Its seeded data contains 34 employees, 4 pods, 25 brands, 51 processes, 148 assignments, and 1,054 daily entries. The seeded 20 of 25 brands (80%) have one primary owner. The current January 2027 draft reports 100% required coverage and zero hard errors, with 82 warnings (58 preference violations, 20 low-slack dates, and 4 comp-offs owed), fairness 88/100, and 33% preference satisfaction. The workspace's roster status mix chart breaks down work, weekly off, holiday, leave, and comp-off entries. These snapshot values change when the roster is edited.
+The roster seed contains 34 employees, 4 pods, 25 brands, 51 processes, 148 assignments, and 1,054 January entries. Twenty of 25 brands (80%) have one primary owner. With the seed's now-feasible single weekly-off preferences, the generated January 2027 draft reports 100% required coverage and zero hard errors, with 43 warnings (19 preference violations, 20 low-slack dates, and 4 comp-offs owed), fairness 88/100, and 53% preference satisfaction. The low-slack warnings identify dates staffed exactly at minimum; comp-off warnings record holiday duty that must be repaid. Both remain visible because they are real trade-offs rather than coverage failures. The workspace's roster status mix chart breaks down work, weekly off, holiday, leave, and comp-off entries. Snapshot values change when the roster is edited.
 
 | Brief requirement | Review | Evidence and remaining gap |
 |---|---|---|
@@ -72,8 +72,8 @@ The live workspace was checked against the supplied DataStraw internship assessm
 | 30+ employees, 4 pods, 25 brands, 80% single-owner seed | Met | Hosted workspace contains 34 / 4 / 25; 20 of 25 brands have one primary owner. |
 | Separate operating calendars and employee work/off entries | Met | Process calendars and coverage rules are distinct from employee roster entry statuses. |
 | Explain conflicts and recommend trained backups | Met for implemented flows | Issues include code, date, explanation, and suggestions; applying a candidate revalidates. The greedy scheduler is not a global optimizer. |
-| Team setup, monthly grid, filters, chart, CSV/Excel-compatible export | Partial | Main views, filters, entry editing, status chart, and exports work. Setup has add flows but not complete edit/delete CRUD for every entity or assignment. |
-| Select a month, and show brand/process coverage by date | Partial | The hosted workspace shows the January 2027 roster and a date-level gap marker. It has no month picker, and the brand/process views do not show required-versus-working counts for each date. |
+| Team setup, monthly grid, filters, chart, CSV/Excel-compatible export | Met for roster/assignment flows | Main views, filters, entry editing, status chart, and exports work. Ops Managers can add, edit, and remove employee-to-process assignments; other setup entities still use add flows. |
+| Select a month, and show brand/process coverage by date | Met | Ops Managers can generate a draft for a selected month. The prior month is archived and can be restored from Versions and audit. Brand/process views show each date's working/required staff count, including closed dates. |
 | DRAFT → pod review → Ops Manager publish, with audit and in-app notices | Partial | Role-checked pod reviews, manager publish gate, database-backed workspace snapshot, and in-app notices are implemented. Workspace/version history is in a single snapshot; external email delivery and a fully normalized event log are not configured. |
 | Authentication and hosted database | Met | Google OAuth plus password sign-in for roster employees; production workspace snapshot is stored in PostgreSQL. Demo `.local` names cannot receive reset emails. |
 | Submission requirements: public app, repository, approach note, README answers, demo video, LinkedIn | Partial | The app, GitHub repository, approach note, README diagrams, and all eight "Tell Us How You Think" answers are present. A 3–5 minute recording and accessible LinkedIn profile link still need to be supplied. |
@@ -98,7 +98,7 @@ The Python engine is served by a Vercel Python function in this deployment. The 
 - Ranked process backup suggestions, manual resolution, minimal-diff regeneration, and plan comparison APIs.
 - Deterministic demo fixture: 34 employees, four pods, 25 brands, process calendars, holidays, leaves, preferences, and a January 2027 draft.
 - Prisma schema for roster versions, approvals, change logs, notifications, and compliance snapshots.
-- Browser workspace with Company, Pod, Brand, Process, and Employee filters; cell editing and locks; issue explanations and ranked cover choices; fairness panel; What if leave flow; approval pages; notification inbox; version and audit pages; setup forms; CSV and Excel-compatible export.
+- Browser workspace with a month picker; Company, Pod, Brand, Process, and Employee filters; date-level process coverage counts; cell editing and locks; issue explanations and ranked cover choices; fairness panel; What if leave flow; approval pages; notification inbox; restorable month/version snapshots; assignment add/edit/remove; setup forms; CSV and Excel-compatible export.
 
 ## Optional features implemented
 

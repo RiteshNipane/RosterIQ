@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRoster } from "@/lib/roster-context";
-import type { Candidate, EntryStatus, Issue } from "@/lib/types";
+import { callEngine } from "@/lib/engine-client";
+import type { Candidate, CoverageCell, EntryStatus, Issue } from "@/lib/types";
 
 const statuses: EntryStatus[] = ["WORK", "WEEKLY_OFF", "HOLIDAY", "LEAVE", "COMPOFF"];
 const labels: Record<EntryStatus, string> = { WORK: "W", WEEKLY_OFF: "Off", HOLIDAY: "Hol", LEAVE: "Lv", COMPOFF: "CO" };
@@ -47,6 +48,9 @@ export function Workspace() {
   const [showGenerate, setShowGenerate] = useState(false);
   const [weights, setWeights] = useState<"fairness" | "preference">("fairness");
   const [explain, setExplain] = useState("");
+  const [coverageRows, setCoverageRows] = useState<CoverageCell[]>([]);
+  const [coverageLoading, setCoverageLoading] = useState(true);
+  const [coverageError, setCoverageError] = useState("");
 
   const config = roster.config!;
   const canManageRoster = roster.role === "OPS_MANAGER";
@@ -83,6 +87,17 @@ export function Workspace() {
   const duty = (employeeId: string) => (roster.metrics?.sunday_duty_counts[employeeId] ?? 0) + (roster.metrics?.holiday_duty_counts[employeeId] ?? 0);
   const maxDuty = Math.max(1, ...podEmployees.map((employee) => duty(employee.id)));
 
+  useEffect(() => {
+    let cancelled = false;
+    setCoverageLoading(true);
+    setCoverageError("");
+    callEngine<{ coverage: CoverageCell[] }>({ op: "coverage", config, entries: roster.entries })
+      .then((result) => { if (!cancelled) setCoverageRows(result.coverage); })
+      .catch((reason: unknown) => { if (!cancelled) setCoverageError(reason instanceof Error ? reason.message : "Coverage details could not be loaded."); })
+      .finally(() => { if (!cancelled) setCoverageLoading(false); });
+    return () => { cancelled = true; };
+  }, [config, roster.entries]);
+
   async function openIssue(issue: Issue) {
     setActiveIssue(issue);
     setSelected({ employeeId: issue.employee_id || roster.demoGap?.employee_id || roster.employeeId, date: issue.date });
@@ -113,6 +128,8 @@ export function Workspace() {
   }
 
   const brandProcesses = config.processes.filter((process) => !brandId || process.brand_id === brandId);
+  const coverageProcesses = brandProcesses.filter((process) => process.active && (!processId || process.id === processId));
+  const coverageByKey = new Map(coverageRows.map((cell) => [`${cell.process_id}|${cell.date}`, cell]));
   const gapDates = new Set(roster.issues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
 
   return (
@@ -162,14 +179,33 @@ export function Workspace() {
       </div>
       <p className="text-xs text-slate-500">Showing {employees.length} employees · {brandId ? brandName.get(brandId) : "all companies"}</p>
 
-      {view === "brand" && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
-        <h3 className="font-semibold">{brandId ? brandName.get(brandId) : "All companies"} coverage</h3>
-        <div className="mt-3 space-y-2">
-          {brandProcesses.map((process) => {
-            const assigned = config.assignments.filter((assignment) => assignment.process_id === process.id);
-            return <p key={process.id}><span className="font-medium">{process.name}</span> · {process.calendar_type} · backups {assigned.filter((assignment) => assignment.role === "BACKUP").map((assignment) => config.employees.find((employee) => employee.id === assignment.employee_id)?.name).filter(Boolean).join(", ") || "none"}</p>;
-          })}
+      {(view === "brand" || view === "process") && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div><h3 className="font-semibold">Daily required vs working coverage</h3><p className="mt-1 text-xs text-slate-500">{view === "process" && processId ? processName.get(processId) : brandId ? brandName.get(brandId) : "All companies"} · each cell shows working staff / required staff</p></div>
+          <div className="flex gap-3 text-xs text-slate-500"><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-500" />Met</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-rose-500" />Below minimum</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-300" />Not required</span></div>
         </div>
+        {coverageLoading && <p className="mt-3 rounded-lg bg-canvas p-3 text-xs text-slate-600">Calculating date-level coverage…</p>}
+        {coverageError && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-800" role="alert">{coverageError}</p>}
+        {!coverageLoading && !coverageError && <div className="roster-scroll mt-3 rounded-xl border border-emerald-950/10">
+          <table className="min-w-max border-separate border-spacing-0 text-xs">
+            <thead><tr><th className="sticky-col border-b border-r bg-white px-3 py-2 text-left">Process</th>{dates.map((date) => <th key={date} className="border-b px-2 py-2">{date.slice(8)}</th>)}</tr></thead>
+            <tbody>{coverageProcesses.map((process) => <tr key={process.id}>
+              <th className="sticky-col border-b border-r bg-white px-3 py-2 text-left font-medium" title={`${processName.get(process.id)} · ${process.calendar_type}`}>{process.name}</th>
+              {dates.map((date) => {
+                const cell = coverageByKey.get(`${process.id}|${date}`);
+                const required = cell?.required_staff ?? 0;
+                const working = cell?.working_staff ?? 0;
+                const className = required === 0 ? "bg-slate-50 text-slate-400" : working < required ? "bg-rose-100 font-semibold text-rose-900" : "bg-emerald-50 text-emerald-900";
+                return <td key={date} className={`border-b px-2 py-2 text-center ${className}`} title={required ? `${process.name} · ${date}: ${working} working / ${required} required` : `${process.name} · ${date}: coverage not required`}>{required ? `${working}/${required}` : "—"}</td>;
+              })}
+            </tr>)}</tbody>
+          </table>
+          {!coverageProcesses.length && <p className="p-3 text-xs text-slate-500">No active processes match these filters.</p>}
+        </div>}
+        {view === "brand" && <div className="mt-3 space-y-1 text-xs text-slate-500">{coverageProcesses.map((process) => {
+          const backups = config.assignments.filter((assignment) => assignment.process_id === process.id && assignment.role === "BACKUP").map((assignment) => config.employees.find((employee) => employee.id === assignment.employee_id)?.name).filter(Boolean);
+          return <p key={process.id}>{process.name} · {process.calendar_type} · backups {backups.join(", ") || "none"}</p>;
+        })}</div>}
       </section>}
 
       {view === "employee" && focusEmployee && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">

@@ -17,7 +17,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const roster = useRoster();
   const unread = roster.visibleNotices.filter((notice) => !notice.read).length;
-  const monthLabel = roster.month === "2027-01" ? "January 2027" : roster.month || "Loading";
+  const monthLabel = roster.month
+    ? new Date(`${roster.month}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    : "Loading";
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -37,7 +39,11 @@ export function Shell({ children }: { children: ReactNode }) {
             <h1 className="text-lg font-semibold">Rosters that prove their own coverage</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{monthLabel}</span>
+            <label className="flex items-center gap-2 rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
+              <span className="text-slate-500">Month</span>
+              <input aria-label="Roster month" type="month" value={roster.month} disabled={!roster.month || roster.busy || roster.role !== "OPS_MANAGER"} onChange={(event) => void roster.setMonth(event.target.value)} className="min-w-0 bg-transparent font-medium text-ink disabled:opacity-60" />
+              <span className="sr-only">Current month: {monthLabel}</span>
+            </label>
             <span className="rounded-full bg-emerald-100 px-3 py-2 text-emerald-900">{roster.status === "PENDING_APPROVAL" ? "Pending" : roster.status[0] + roster.status.slice(1).toLowerCase()} · v{roster.version}</span>
             <span title={roster.persistenceStatus === "SAVED" ? "Workspace is saved to PostgreSQL" : "Workspace is running without database persistence"} className={`rounded-full px-3 py-2 text-xs ${roster.persistenceStatus === "SAVED" ? "bg-emerald-100 text-emerald-900" : roster.persistenceStatus === "SAVING" || roster.persistenceStatus === "CONNECTING" ? "bg-amber-100 text-amber-900" : "bg-rose-100 text-rose-900"}`}>
               {roster.persistenceStatus === "SAVED" ? "Database saved" : roster.persistenceStatus === "SAVING" ? "Saving…" : roster.persistenceStatus === "CONNECTING" ? "Connecting…" : "Demo only"}
@@ -59,7 +65,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="px-4 py-5 md:px-8">
           {roster.error && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{roster.error}</p>}
-          {!roster.ready && !roster.error && <p className="rounded-xl bg-white p-6 text-sm text-slate-600">Loading the January 2027 roster from the Python engine…</p>}
+          {!roster.ready && !roster.error && <p className="rounded-xl bg-white p-6 text-sm text-slate-600">Loading the monthly roster from the Python engine…</p>}
           {roster.ready && children}
         </div>
       </div>

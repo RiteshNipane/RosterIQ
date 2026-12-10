@@ -37,6 +37,8 @@ type RosterApi = {
   setRole: (role: AppRole) => void;
   setPodId: (podId: string) => void;
   setEmployeeId: (employeeId: string) => void;
+  setMonth: (month: string) => Promise<void>;
+  restoreVersion: (snapshot: VersionSnapshot) => Promise<void>;
   dismissToast: () => void;
   generate: (weights?: { preference: number; fairness: number }) => Promise<void>;
   comparePlans: () => Promise<void>;
@@ -145,7 +147,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   function forkPublished(before: Entry[]) {
     if (status !== "PUBLISHED" || !metrics) return false;
-    setVersions((current) => [...current, { version, status, entries: before, metrics, savedAt: stamp() }]);
+    setVersions((current) => [...current, { version, status, month: config?.month, config: config ?? undefined, entries: before, metrics, savedAt: stamp() }]);
     setVersion((current) => current + 1);
     setStatus("DRAFT");
     setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
@@ -287,6 +289,74 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setToast(forked ? "Published roster was copied to a new draft and regenerated." : `Generated ${config.month}. ${result.metrics.error_count} hard errors.`);
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Generation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setMonth(nextMonth: string) {
+    if (!config || !/^\d{4}-(0[1-9]|1[0-2])$/.test(nextMonth)) {
+      setToast("Choose a valid month.");
+      return;
+    }
+    if (nextMonth === config.month) return;
+    if (role !== "OPS_MANAGER") {
+      setToast("Only the Ops Manager can change the roster month.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const nextConfig = { ...config, month: nextMonth };
+      const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
+        op: "generate", config: nextConfig, preference_weight: 1, fairness_weight: 1
+      });
+      if (metrics) {
+        setVersions((current) => [...current, { version, status, month: config.month, config, entries, metrics, savedAt: stamp() }]);
+      }
+      setConfig(nextConfig);
+      setEntries(result.entries);
+      setIssues(result.unresolved_issues);
+      setMetrics(result.metrics);
+      setTrace(result.trace);
+      setVersion((current) => current + 1);
+      setStatus("DRAFT");
+      setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
+      setComparison(null);
+      log("month-change", `Archived ${config.month}; generated ${nextMonth}.`);
+      setToast(`Generated a fresh ${nextMonth} draft. The previous month is saved in Versions and audit.`);
+    } catch (reason) {
+      setToast(reason instanceof Error ? reason.message : "Could not generate the selected month.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreVersion(snapshot: VersionSnapshot) {
+    if (!config || role !== "OPS_MANAGER") return;
+    const restoredConfig = snapshot.config ?? { ...config, month: snapshot.month ?? config.month };
+    setBusy(true);
+    try {
+      const restoredIssues = await validateEntries(snapshot.entries, restoredConfig);
+      const restoredMetrics = {
+        ...snapshot.metrics,
+        error_count: restoredIssues.filter((issue) => issue.severity === "ERROR").length,
+        warning_count: restoredIssues.filter((issue) => issue.severity === "WARNING").length
+      };
+      if (metrics) {
+        setVersions((current) => [...current, { version, status, month: config.month, config, entries, metrics, savedAt: stamp() }]);
+      }
+      setConfig(restoredConfig);
+      setEntries(snapshot.entries);
+      setIssues(restoredIssues);
+      setMetrics(restoredMetrics);
+      setVersion((current) => current + 1);
+      setStatus("DRAFT");
+      setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
+      setComparison(null);
+      log("restore-version", `Restored ${snapshot.month ?? restoredConfig.month} from v${snapshot.version} as a new draft.`);
+      setToast(`Restored ${snapshot.month ?? restoredConfig.month} as a new draft.`);
+    } catch (reason) {
+      setToast(reason instanceof Error ? reason.message : "Could not restore this roster version.");
     } finally {
       setBusy(false);
     }
@@ -566,7 +636,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setToast("Every pod lead must approve this version before it can be published.");
       return;
     }
-    setVersions((current) => [...current, { version, status: "PUBLISHED", entries, metrics, savedAt: stamp() }]);
+    setVersions((current) => [...current, { version, status: "PUBLISHED", month: config.month, config, entries, metrics, savedAt: stamp() }]);
     setStatus("PUBLISHED");
     await pushNotices("published", { month: config.month, employees: config.employees, pods });
     log("publish", `Published version ${version}.`);
@@ -598,7 +668,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   const value: RosterApi = {
     ready, busy, persistenceStatus, authEnabled, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, issues, metrics, trace, demoGap,
-    version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, dismissToast: () => setToast(""),
+    version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, setMonth, restoreVersion, dismissToast: () => setToast(""),
     generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, runWhatIf, updateConfig, updatePods, regenerateSetup,
     decideLeave, requestLeave, submitForApproval, reviewPod, publish, visibleNotices, actor,
     markAllRead: () => setReadNoticeIds(visibleNotices.filter((notice) => !notice.read).map((notice) => notice.id)),

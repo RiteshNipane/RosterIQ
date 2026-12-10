@@ -34,6 +34,14 @@ export type Metrics = {
   comp_offs_owed: number;
 };
 
+export type CoverageCell = {
+  process_id: string;
+  date: string;
+  required_staff: number;
+  working_staff: number;
+  working_employee_ids: string[];
+};
+
 export type Employee = {
   id: string;
   name: string;
@@ -121,6 +129,8 @@ export type ChangeLogItem = { id: string; actor: string; action: string; detail:
 export type VersionSnapshot = {
   version: number;
   status: RosterStatus;
+  month?: string;
+  config?: EngineConfig;
   entries: Entry[];
   metrics: Metrics;
   savedAt: string;

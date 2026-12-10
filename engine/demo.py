@@ -117,5 +117,7 @@ def create_demo_data() -> tuple[EngineConfig, list[dict[str, str]], list[dict[st
         Leave("e12", "2027-01-17", "2027-01-17", "COMPOFF", "APPROVED"),
         Leave("e10", "2027-01-25", "2027-01-27", "PLANNED", "PENDING"),
     ]
-    preferences = [Preference(employee.id, [0 if index % 2 == 0 else 6], [1 if index % 2 == 0 else 5]) for index, employee in enumerate(employees[:10])]
+    # Each employee gets one weekly day off. Keep demo preferences feasible by
+    # expressing a preferred off day without an additional conflicting avoid day.
+    preferences = [Preference(employee.id, [0 if index % 2 == 0 else 6], []) for index, employee in enumerate(employees[:10])]
     return EngineConfig(MONTH, employees, processes, assignments, rules, holidays, leaves, preferences), brands, pods
