@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const enabled = process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
+  const enabled = process.env.VERCEL_ENV === "production" || process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
   if (!enabled) return NextResponse.json({ enabled: false, role: "OPS_MANAGER", employeeId: "e01" });
   const session = await auth();
   if (!session?.user) return NextResponse.json({ enabled: true, authenticated: false }, { status: 401 });

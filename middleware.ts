@@ -24,7 +24,7 @@ export default auth((request) => {
   }
 
   const isApiRequest = request.nextUrl.pathname.startsWith("/api/");
-  const authRequired = process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
+  const authRequired = process.env.VERCEL_ENV === "production" || process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
   if (authRequired && !isApiRequest && request.nextUrl.pathname !== "/login" && !request.auth?.user) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
