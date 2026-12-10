@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+const authRequired = process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

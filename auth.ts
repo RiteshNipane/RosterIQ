@@ -7,7 +7,7 @@ import authConfig from "./auth.config";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/password";
 
-const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+const authRequired = process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
 const allowedEmails = new Set((process.env.AUTH_ALLOWED_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean));
 
 export const { handlers, auth, signIn, signOut } = NextAuth({

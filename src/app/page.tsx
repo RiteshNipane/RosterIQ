@@ -5,7 +5,7 @@ import { Workspace } from "@/components/workspace";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+  const authRequired = process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
   if (authRequired) {
     const session = await auth();
     if (!session?.user) redirect("/login");
