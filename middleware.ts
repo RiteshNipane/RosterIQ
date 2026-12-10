@@ -23,6 +23,12 @@ export default auth((request) => {
     return NextResponse.redirect(canonicalUrl, 308);
   }
 
+  const isApiRequest = request.nextUrl.pathname.startsWith("/api/");
+  const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+  if (authRequired && !isApiRequest && request.nextUrl.pathname !== "/login" && !request.auth?.user) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
   const response = NextResponse.next();
   if (request.nextUrl.pathname === "/login" && request.method === "GET") {
     for (const name of staleAuthCookies) {
