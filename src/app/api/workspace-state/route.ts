@@ -118,39 +118,71 @@ export async function PUT(request: Request) {
     const saved = await prisma.$transaction(async (tx) => {
       const current = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
       if ((!current && expectedRevision !== null) || (current && current.revision !== expectedRevision)) throw new Error("REVISION_CONFLICT");
+
       const podIds = new Set<string>();
+      const validPods = pods.filter((pod): pod is Record<string, unknown> & { id: string; name: string } =>
+        typeof pod.id === "string" && typeof pod.name === "string");
+      const currentPods = await tx.pod.findMany({ select: { id: true, name: true, leadEmployeeId: true } });
+      const currentPodsById = new Map(currentPods.map((pod) => [pod.id, pod]));
+      const podsToCreate: Array<{ id: string; name: string }> = [];
       for (const pod of pods) {
         if (typeof pod.id !== "string" || typeof pod.name !== "string") continue;
         podIds.add(pod.id);
-        await tx.pod.upsert({ where: { id: pod.id }, create: { id: pod.id, name: pod.name }, update: { name: pod.name } });
+        const existing = currentPodsById.get(pod.id);
+        if (!existing) podsToCreate.push({ id: pod.id, name: pod.name });
+        else if (existing.name !== pod.name) {
+          await tx.pod.update({ where: { id: pod.id }, data: { name: pod.name } });
+        }
       }
+      if (podsToCreate.length) await tx.pod.createMany({ data: podsToCreate });
+
       const employeeIds = new Set<string>();
+      const currentEmployees = await tx.employee.findMany({
+        select: { id: true, name: true, email: true, podId: true, isPodLead: true, active: true, maxConsecutiveDays: true, weeklyOffsPerWeek: true }
+      });
+      const currentEmployeesById = new Map(currentEmployees.map((employee) => [employee.id, employee]));
+      const employeesToCreate: Array<{
+        id: string; name: string; email: string; podId: string | null; isPodLead: boolean;
+        active: boolean; maxConsecutiveDays: number; weeklyOffsPerWeek: number;
+      }> = [];
+      const employeesToUpdate: Array<{
+        id: string; name: string; email: string; podId: string | null; isPodLead: boolean;
+        active: boolean; maxConsecutiveDays: number; weeklyOffsPerWeek: number;
+      }> = [];
       for (const employee of employees) {
         const id = String(employee.id);
         employeeIds.add(id);
-        const email = typeof employee.email === "string" && employee.email.trim() ? employee.email.trim().toLowerCase() : undefined;
+        const email = typeof employee.email === "string" && employee.email.trim() ? employee.email.trim().toLowerCase() : `${id}@unlinked.rosteriq.local`;
         const requestedPod = typeof employee.pod_id === "string" && podIds.has(employee.pod_id) ? employee.pod_id : null;
         const lead = pods.some((pod) => pod.lead_employee_id === id);
         const active = typeof employee.active === "boolean" ? employee.active : true;
         const maxConsecutiveDays = typeof employee.max_consecutive_days === "number" ? employee.max_consecutive_days : 6;
         const weeklyOffsPerWeek = typeof employee.weekly_offs_per_week === "number" ? employee.weekly_offs_per_week : 1;
-        await tx.employee.upsert({
-          where: { id },
-          create: { id, name: String(employee.name), email: email ?? `${id}@unlinked.rosteriq.local`, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek },
-          update: { name: String(employee.name), email: email ?? `${id}@unlinked.rosteriq.local`, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek }
-        });
+        const desired = { id, name: String(employee.name), email, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek };
+        const existing = currentEmployeesById.get(id);
+        if (!existing) employeesToCreate.push(desired);
+        else if (existing.name !== desired.name || existing.email !== desired.email || existing.podId !== desired.podId
+          || existing.isPodLead !== desired.isPodLead || existing.active !== desired.active
+          || existing.maxConsecutiveDays !== desired.maxConsecutiveDays || existing.weeklyOffsPerWeek !== desired.weeklyOffsPerWeek) {
+          employeesToUpdate.push(desired);
+        }
       }
-      for (const pod of pods) {
-        if (typeof pod.id !== "string" || typeof pod.name !== "string") continue;
+      if (employeesToCreate.length) await tx.employee.createMany({ data: employeesToCreate });
+      for (const employee of employeesToUpdate) {
+        const { id, ...data } = employee;
+        await tx.employee.update({ where: { id }, data });
+      }
+
+      for (const pod of validPods) {
         const leadEmployeeId = typeof pod.lead_employee_id === "string" && employeeIds.has(pod.lead_employee_id) ? pod.lead_employee_id : null;
-        await tx.pod.update({ where: { id: pod.id }, data: { leadEmployeeId } });
+        if (currentPodsById.get(pod.id)?.leadEmployeeId !== leadEmployeeId) {
+          await tx.pod.update({ where: { id: pod.id }, data: { leadEmployeeId } });
+        }
       }
-      if (employeeIds.size) {
-        await tx.employee.deleteMany({ where: { id: { notIn: [...employeeIds] } } });
-      }
-      if (podIds.size) {
-        await tx.pod.deleteMany({ where: { id: { notIn: [...podIds] } } });
-      }
+      const obsoleteEmployeeIds = currentEmployees.filter((employee) => !employeeIds.has(employee.id)).map((employee) => employee.id);
+      if (obsoleteEmployeeIds.length) await tx.employee.deleteMany({ where: { id: { in: obsoleteEmployeeIds } } });
+      const obsoletePodIds = currentPods.filter((pod) => !podIds.has(pod.id)).map((pod) => pod.id);
+      if (obsoletePodIds.length) await tx.pod.deleteMany({ where: { id: { in: obsoletePodIds } } });
       if (!current) {
         return tx.rosterWorkspaceState.create({ data: { workspaceId: "default", state: state as Prisma.InputJsonValue, revision: 1 } });
       }
@@ -160,13 +192,18 @@ export async function PUT(request: Request) {
       });
       if (changed.count !== 1) throw new Error("REVISION_CONFLICT");
       return tx.rosterWorkspaceState.findUniqueOrThrow({ where: { workspaceId: "default" } });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 });
     return NextResponse.json({ revision: saved.revision, updatedAt: saved.updatedAt.toISOString() });
   } catch (error) {
     if (error instanceof SyntaxError) return NextResponse.json({ error: "Workspace state must be valid JSON." }, { status: 400 });
     if (error instanceof Error && (error.message === "REVISION_CONFLICT" || error.message.includes("P2002") || error.message.includes("P2034"))) {
       return NextResponse.json({ error: "The workspace changed in another session. Reload before saving." }, { status: 409 });
     }
+    const details = typeof error === "object" && error !== null ? error as { name?: unknown; code?: unknown } : {};
+    console.error("[RosterIQ] Workspace save failed", {
+      name: typeof details.name === "string" ? details.name : "UnknownError",
+      code: typeof details.code === "string" ? details.code : undefined
+    });
     return NextResponse.json({ error: "RosterIQ could not save workspace state. Check the database migration and connection." }, { status: 503 });
   }
 }
