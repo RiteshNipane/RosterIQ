@@ -24,12 +24,14 @@ export async function POST(request: Request) {
   try {
     const payload = await request.text();
     const remoteUrl = process.env.ROSTERIQ_ENGINE_URL?.replace(/\/$/, "");
-    if (remoteUrl) {
+    const vercelHost = process.env.VERCEL_URL?.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    const engineUrl = remoteUrl ?? (vercelHost ? `https://${vercelHost}/api` : undefined);
+    if (engineUrl) {
       const apiKey = process.env.ROSTERIQ_ENGINE_API_KEY;
       if (process.env.NODE_ENV === "production" && !apiKey) {
         return NextResponse.json({ error: "The hosted Python engine API key is not configured." }, { status: 503 });
       }
-      const response = await fetch(`${remoteUrl}/bridge`, {
+      const response = await fetch(`${engineUrl}/bridge`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -44,7 +46,7 @@ export async function POST(request: Request) {
       });
     }
     if (process.env.NODE_ENV === "production") {
-      return NextResponse.json({ error: "Set ROSTERIQ_ENGINE_URL to the hosted Python service." }, { status: 503 });
+      return NextResponse.json({ error: "Configure the Python engine service URL or deploy the Vercel Python bridge." }, { status: 503 });
     }
     const result = await runPython(payload);
     if (result.code !== 0) {
