@@ -13,6 +13,13 @@ const tones: Record<EntryStatus, string> = {
   LEAVE: "bg-rose-50 text-rose-900",
   COMPOFF: "bg-violet-50 text-violet-900"
 };
+const chartTones: Record<EntryStatus, string> = {
+  WORK: "bg-emerald-600",
+  WEEKLY_OFF: "bg-slate-500",
+  HOLIDAY: "bg-amber-500",
+  LEAVE: "bg-rose-500",
+  COMPOFF: "bg-violet-600"
+};
 
 type View = "company" | "pod" | "brand" | "process" | "employee";
 
@@ -58,6 +65,12 @@ export function Workspace() {
     if (processId && !config.assignments.some((assignment) => assignment.employee_id === employee.id && assignment.process_id === processId)) return false;
     return true;
   });
+  const visibleEmployeeIds = new Set(employees.map((employee) => employee.id));
+  const statusMix = statuses.map((status) => ({
+    status,
+    count: roster.entries.filter((entry) => visibleEmployeeIds.has(entry.employee_id) && entry.status === status).length
+  }));
+  const visibleEntryCount = statusMix.reduce((total, item) => total + item.count, 0);
 
   const visibleIssues = roster.issues.filter((issue) =>
     (!issueBrand || issue.brand_id === issueBrand) && (!issueProcess || issue.process_id === issueProcess) && (!issueDate || issue.date === issueDate)
@@ -124,6 +137,23 @@ export function Workspace() {
           ["Preferences", roster.metrics ? `${roster.metrics.preference_satisfaction_pct}%` : "—"]
         ].map(([label, value]) => <article key={label} className="rounded-2xl border border-emerald-950/10 bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>)}
       </div>
+
+      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="roster-status-mix-title">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="roster-status-mix-title" className="font-semibold">Roster status mix</h3>
+          <p className="text-xs text-slate-500">{visibleEntryCount.toLocaleString()} daily entries in this view</p>
+        </div>
+        <div className="mt-3 flex h-4 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={statusMix.map(({ status, count }) => `${status === "WORK" ? "Work" : status.replace(/_/g, " ")}: ${count}`).join(", ")}>
+          {statusMix.filter((item) => item.count > 0).map(({ status, count }) => <span key={status} title={`${status.replace(/_/g, " ")}: ${count}`} className={chartTones[status]} style={{ width: `${(count / Math.max(visibleEntryCount, 1)) * 100}%` }} />)}
+        </div>
+        <ul className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 xl:grid-cols-5">
+          {statusMix.map(({ status, count }) => <li key={status} className="flex items-center gap-2 text-slate-600">
+            <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-sm ${chartTones[status]}`} />
+            <span>{status.replace(/_/g, " ")}</span>
+            <span className="ml-auto font-medium text-ink">{count.toLocaleString()}</span>
+          </li>)}
+        </ul>
+      </section>
 
       <div className="flex flex-wrap items-center gap-2">
         {(["company", "pod", "brand", "process", "employee"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded-full px-3 py-1.5 text-xs capitalize ${view === item ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{item}</button>)}

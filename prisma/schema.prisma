@@ -114,6 +114,16 @@ model EmployeeCredential {
   employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 }
 
+model OpsManagerCredential {
+  email          String   @id
+  passwordHash   String   @db.Text
+  failedAttempts Int      @default(0)
+  lockedUntil    DateTime?
+  updatedAt      DateTime @updatedAt
+
+  @@index([lockedUntil])
+}
+
 model Brand {
   id        String    @id @default(cuid())
   name      String    @unique

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1020" role="img" aria-labelledby="title desc">
+  <title id="title">RosterIQ roster planning workflow</title>
+  <desc id="desc">Configure the team and calendars, generate a draft, independently validate it, repair hard errors, collect pod lead decisions, and let the ops manager publish only after final validation. Publishing records a version and sends in-app notifications.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#64748b"/></marker>
+    <style>
+      .heading{font:700 30px Inter,Segoe UI,sans-serif;fill:#10241d}.sub{font:16px Inter,Segoe UI,sans-serif;fill:#52645d}.label{font:700 17px Inter,Segoe UI,sans-serif;fill:#10241d}.body{font:14px Inter,Segoe UI,sans-serif;fill:#344a41}.small{font:13px Inter,Segoe UI,sans-serif;fill:#52645d}.edge{fill:none;stroke:#64748b;stroke-width:3;marker-end:url(#arrow)}.card{stroke:#b6c9bd;stroke-width:2;rx:18}
+    </style>
+  </defs>
+  <rect width="1280" height="1020" rx="28" fill="#f5f8f4"/>
+  <text x="54" y="68" class="heading">RosterIQ roster workflow</text>
+  <text x="54" y="99" class="sub">Drafts move forward only after the independent validator reports zero hard errors</text>
+
+  <rect x="65" y="145" width="320" height="92" class="card" fill="#ffffff"/>
+  <text x="90" y="181" class="label">1 · Configure team and rules</text>
+  <text x="90" y="210" class="body">Pods, employees, calendars, coverage, leave</text>
+
+  <rect x="475" y="145" width="320" height="92" class="card" fill="#e8f2eb"/>
+  <text x="500" y="181" class="label">2 · Generate draft</text>
+  <text x="500" y="210" class="body">Python engine places work and weekly offs</text>
+
+  <rect x="885" y="145" width="320" height="92" class="card" fill="#fff7e7"/>
+  <text x="910" y="181" class="label">3 · Validate independently</text>
+  <text x="910" y="210" class="body">Coverage, leave, double booking, fairness</text>
+  <path d="M385 191H465" class="edge"/>
+  <path d="M795 191H875" class="edge"/>
+
+  <path d="M1045 237V285" class="edge"/>
+  <path d="M1045 285 1160 355 1045 425 930 355Z" fill="#ffffff" stroke="#b6c9bd" stroke-width="2"/>
+  <text x="994" y="350" class="label">Hard errors?</text>
+  <text x="1019" y="374" class="small">Validator result</text>
+
+  <path d="M930 355H700V400" class="edge"/>
+  <text x="825" y="340" class="small">Yes</text>
+  <rect x="480" y="400" width="440" height="110" class="card" fill="#fdecee"/>
+  <text x="505" y="438" class="label">4 · Explain and repair</text>
+  <text x="505" y="467" class="body">Show issue and why · rank trained backups · apply choice</text>
+  <text x="505" y="491" class="small">Revalidate the changed roster; repeat until clean</text>
+  <path d="M480 455H425V191H465" class="edge"/>
+  <text x="338" y="378" class="small" transform="rotate(-90 338 378)">Apply fix / revalidate</text>
+
+  <path d="M1045 425V480" class="edge"/>
+  <text x="1060" y="460" class="small">No</text>
+  <rect x="885" y="480" width="320" height="92" class="card" fill="#e8f2eb"/>
+  <text x="910" y="516" class="label">5 · Submit for pod review</text>
+  <text x="910" y="545" class="body">Each pod lead approves or rejects with a note</text>
+
+  <path d="M1045 572V620" class="edge"/>
+  <path d="M1045 620 1160 685 1045 750 930 685Z" fill="#ffffff" stroke="#b6c9bd" stroke-width="2"/>
+  <text x="979" y="682" class="label">All pods approve?</text>
+  <text x="1023" y="707" class="small">Current version</text>
+
+  <path d="M930 685H835V535H920" class="edge"/>
+  <text x="846" y="672" class="small">No · return to draft</text>
+  <path d="M1045 750V795" class="edge"/>
+  <text x="1060" y="778" class="small">Yes</text>
+  <rect x="790" y="795" width="410" height="92" class="card" fill="#e7eef7"/>
+  <text x="815" y="831" class="label">6 · Ops manager final gate</text>
+  <text x="815" y="860" class="body">Revalidate; publish stays blocked while any error remains</text>
+
+  <path d="M995 887V925" class="edge"/>
+  <rect x="790" y="925" width="410" height="70" class="card" fill="#dff3e6"/>
+  <text x="815" y="955" class="label">7 · Publish, version, notify, export</text>
+  <text x="815" y="980" class="small">Audit record · in-app updates · CSV and Excel-compatible export</text>
+</svg>

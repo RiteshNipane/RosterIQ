@@ -26,6 +26,36 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const password = String(credentials?.password ?? "");
         if (!email || email.length > 254 || !password || password.length > 128) return null;
 
+        const opsCredential = await prisma.opsManagerCredential.findUnique({ where: { email } });
+        if (opsCredential) {
+          const now = new Date();
+          if (opsCredential.lockedUntil && opsCredential.lockedUntil > now) return null;
+          if (opsCredential.lockedUntil) {
+            await prisma.opsManagerCredential.update({
+              where: { email },
+              data: { failedAttempts: 0, lockedUntil: null }
+            });
+          }
+
+          if (!await verifyPassword(password, opsCredential.passwordHash)) {
+            const failedAttempts = opsCredential.lockedUntil ? 1 : opsCredential.failedAttempts + 1;
+            await prisma.opsManagerCredential.update({
+              where: { email },
+              data: {
+                failedAttempts,
+                lockedUntil: failedAttempts >= 8 ? new Date(Date.now() + 15 * 60 * 1000) : null
+              }
+            });
+            return null;
+          }
+
+          await prisma.opsManagerCredential.update({
+            where: { email },
+            data: { failedAttempts: 0, lockedUntil: null }
+          });
+          return { id: `ops:${email}`, name: "RosterIQ Demo Ops Manager", email, role: "OPS_MANAGER", employeeId: null };
+        }
+
         const credential = await prisma.employeeCredential.findFirst({
           where: { employee: { is: { email: { equals: email, mode: "insensitive" }, active: true } } },
           include: {
@@ -70,7 +100,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     ...authConfig.callbacks,
     async signIn({ user, account }) {
-      if (account?.provider === "credentials") return Boolean(user.email && user.employeeId);
+      if (account?.provider === "credentials") return Boolean(user.email && (user.employeeId || user.role === "OPS_MANAGER"));
       const email = user.email?.trim().toLowerCase();
       if (authRequired && (!email || !allowedEmails.has(email))) return false;
       return true;
@@ -78,10 +108,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user }) {
       const email = (user?.email ?? token.email)?.trim().toLowerCase();
       if (!email) return token;
-      if (email === process.env.AUTH_OPS_MANAGER_EMAIL?.trim().toLowerCase()) {
+      if (user?.role === "OPS_MANAGER" || email === process.env.AUTH_OPS_MANAGER_EMAIL?.trim().toLowerCase()) {
         token.rosterRole = "OPS_MANAGER";
         token.employeeId = null;
-        if (user) await prisma.user.updateMany({ where: { email }, data: { role: "OPS_MANAGER", employeeId: null } });
+        if (user?.role !== "OPS_MANAGER") {
+          await prisma.user.updateMany({ where: { email }, data: { role: "OPS_MANAGER", employeeId: null } });
+        }
         return token;
       }
       if (user) {
