@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: rosteriq-python-engine
+    runtime: docker
+    dockerfilePath: ./Dockerfile.engine
+    healthCheckPath: /health
+    envVars:
+      - key: ROSTERIQ_ENGINE_API_KEY
+        generateValue: true

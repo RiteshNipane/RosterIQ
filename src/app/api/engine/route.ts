@@ -23,6 +23,29 @@ function runPython(payload: string): Promise<{ code: number; stdout: string; std
 export async function POST(request: Request) {
   try {
     const payload = await request.text();
+    const remoteUrl = process.env.ROSTERIQ_ENGINE_URL?.replace(/\/$/, "");
+    if (remoteUrl) {
+      const apiKey = process.env.ROSTERIQ_ENGINE_API_KEY;
+      if (process.env.NODE_ENV === "production" && !apiKey) {
+        return NextResponse.json({ error: "The hosted Python engine API key is not configured." }, { status: 503 });
+      }
+      const response = await fetch(`${remoteUrl}/bridge`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+        },
+        body: payload,
+        cache: "no-store"
+      });
+      return new NextResponse(await response.text(), {
+        status: response.status,
+        headers: { "Content-Type": response.headers.get("Content-Type") ?? "application/json" }
+      });
+    }
+    if (process.env.NODE_ENV === "production") {
+      return NextResponse.json({ error: "Set ROSTERIQ_ENGINE_URL to the hosted Python service." }, { status: 503 });
+    }
     const result = await runPython(payload);
     if (result.code !== 0) {
       let message = result.stderr.trim() || "Python engine failed.";

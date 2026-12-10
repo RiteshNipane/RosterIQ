@@ -37,6 +37,7 @@ export type Metrics = {
 export type Employee = {
   id: string;
   name: string;
+  email?: string;
   pod_id: string | null;
   active: boolean;
   max_consecutive_days: number;
@@ -140,3 +141,18 @@ export type DemoPayload = {
   demo_gap: DemoGap;
   generated: { entries: Entry[]; issues: Issue[]; metrics: Metrics; trace: string[] };
 };
+
+export type WorkspaceSnapshot = Pick<DemoPayload, "month" | "brands" | "pods" | "config" | "demo_gap"> & {
+  entries: Entry[];
+  issues: Issue[];
+  metrics: Metrics;
+  trace: string[];
+  version: number;
+  status: RosterStatus;
+  versions: VersionSnapshot[];
+  changelog: ChangeLogItem[];
+  notices: Notice[];
+  decisions: PodDecision[];
+};
+
+export type PersistenceStatus = "CONNECTING" | "SAVED" | "DEMO_ONLY" | "SAVING" | "ERROR";

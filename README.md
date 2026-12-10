@@ -4,7 +4,7 @@
 
 RosterIQ is a roster planning prototype for teams that cover multiple brands and operating processes. Its deterministic scheduling engine is written in Python; the Next.js app is a thin browser UI and the Prisma schema describes the PostgreSQL persistence model.
 
-**Live URL:** Not deployed yet. A hosted PostgreSQL URL and Vercel project credentials are needed to complete deployment.
+**Live URL:** Not deployed. Deployment needs a hosted PostgreSQL database, a Python service host, and a Vercel project.
 
 ## Quick start
 
@@ -16,9 +16,17 @@ RosterIQ is a roster planning prototype for teams that cover multiple brands and
 
 To run the standalone Python API instead, start it in another terminal with `npm run dev:engine`; the browser bridge used in development does not require that long-running server.
 
-`.env.example` documents `DATABASE_URL` for PostgreSQL, `NEXT_PUBLIC_ROSTERIQ_ENGINE_URL` for an optional standalone engine URL, and disabled-by-default `RESEND_API_KEY`, `NOTIFICATION_FROM_EMAIL`, and `ANTHROPIC_API_KEY`. In-app notifications and scheduling work without email or AI configuration.
+`.env.example` is a template only. Copy it to `.env`, then set `DATABASE_URL` to the PostgreSQL runtime URL and `DIRECT_URL` to the provider's direct connection URL. If the provider gives one URL, use it for both. Keep real credentials in ignored `.env` or the host's encrypted environment settings.
 
-For PostgreSQL persistence, copy `.env.example` to `.env`, set `DATABASE_URL`, then run `npm run db:migrate`, `npm run db:generate`, and `npm run db:seed`. The seed script calls the Python generator and stores the generated draft through Prisma. A live database URL is required for those commands.
+For PostgreSQL persistence, run `npm run db:deploy`, `npm run db:generate`, then `npm run db:seed`. The seed creates the demo workspace only when one does not already exist, so rerunning it will not overwrite live roster data. The app stores the workspace snapshot through Prisma; `/api/workspace-state` is writable only by an ops manager when authentication is enabled. Pod lead reviews are saved through a separate endpoint that checks the reviewer's linked employee and pod.
+
+### Production authentication and deployment
+
+Authentication uses Auth.js with Google OAuth. Create Google OAuth web credentials and register the deployed origin plus its `/api/auth/callback/google` callback URL. Set `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_ALLOWED_EMAILS` (comma-separated Google account emails), `AUTH_OPS_MANAGER_EMAIL`, `AUTH_ENABLED=true`, and `AUTH_TRUST_HOST=true` in the hosting provider's encrypted environment settings. Use Team Setup's account-link form to match each employee record to their Google email; the pod lead assignment determines pod-lead access. Only the configured ops-manager email receives manager access.
+
+Deploy the Next.js app to Vercel with the database and auth settings above. The repository includes a Render blueprint (`render.yaml`) and `Dockerfile.engine` for the separate Python engine. Set server-only `ROSTERIQ_ENGINE_URL` and `ROSTERIQ_ENGINE_API_KEY` on Vercel, using the engine URL and generated API key from Render. Without a reachable engine URL, a Vercel deployment cannot generate or validate rosters because its Node function cannot rely on a local Python executable. Apply migrations with `npm run db:deploy` before seeding the first workspace. After deployment, add the production URL to Google OAuth's authorized origin and callback URL.
+
+No production URL or auth secrets are committed. Local deployment is not complete until provider accounts, OAuth credentials, database URLs, and Vercel access have been configured.
 
 ## Architecture
 
@@ -33,7 +41,7 @@ Browser (Next.js) ── HTTP/JSON ── Python engine server
 - `engine/` contains pure Python scheduling logic; it imports no UI, database, or web framework modules.
 - `engine/server.py` is a small standard-library HTTP adapter on `127.0.0.1:8000`.
 - `src/app/` contains the Next.js interface.
-- `prisma/schema.prisma` defines the PostgreSQL model; auth is simulated and must be replaced by SSO or NextAuth in production.
+- `prisma/schema.prisma` defines the PostgreSQL model, snapshot persistence, and Auth.js adapter tables.
 
 ## Assumptions
 
@@ -101,8 +109,8 @@ I would replace the greedy generator with a CP-SAT model that optimizes coverage
 ## Known limitations
 
 - Setup currently provides add forms for brands, processes, assignments, coverage rules, holidays, and leave; employee/pod editing and editing/deleting existing setup rows need more UI.
-- Browser roster state, approvals, versions, change logs, and in-app notifications currently live in client session memory; the Prisma schema and Python-driven seed are ready for a configured PostgreSQL database, but runtime persistence is not connected.
-- Optional Resend delivery, production auth, deployment, and the demo video are not completed.
+- The single demo workspace snapshot is stored as JSON alongside normalized setup, roster, and compliance rows. A multi-tenant deployment should replace the fixed workspace key with a tenant and authorization model.
+- Optional Resend delivery, hosted deployment, and the demo video are not completed.
 - The greedy scheduler reports infeasibility; it does not run a global constraint solver or guarantee zero errors for arbitrary inputs.
 
 ## Demo and approach notes

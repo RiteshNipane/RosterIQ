@@ -7,7 +7,7 @@ export default function VersionsPage() {
   const current = { version: roster.version, status: roster.status, entries: roster.entries, metrics: roster.metrics, savedAt: "Current draft" };
   const snapshots = [...roster.versions].reverse();
   return <div className="space-y-5">
-    <section className="rounded-2xl border border-emerald-950/10 bg-white p-5"><p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">Audit trail</p><h2 className="mt-1 text-xl font-semibold">Versions and changes</h2><p className="mt-2 text-sm text-slate-600">Published edits create a new draft version. This demo keeps version snapshots and change records in session memory.</p></section>
+    <section className="rounded-2xl border border-emerald-950/10 bg-white p-5"><p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">Audit trail</p><h2 className="mt-1 text-xl font-semibold">Versions and changes</h2><p className="mt-2 text-sm text-slate-600">Published edits create a new draft version. Versions and change records are included in the saved workspace.</p></section>
     <section className="grid gap-4 lg:grid-cols-2">
       <article className="rounded-2xl border border-emerald-950/10 bg-white p-5"><h3 className="font-semibold">v{current.version} · {current.status.replaceAll("_", " ")} (current)</h3><p className="mt-2 text-sm text-slate-500">{current.entries.length} roster cells · {current.metrics?.error_count ?? 0} hard errors · {current.metrics?.warning_count ?? 0} warnings</p></article>
       {snapshots.map((snapshot, index) => {

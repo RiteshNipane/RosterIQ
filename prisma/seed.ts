@@ -5,10 +5,15 @@ const prisma = new PrismaClient();
 const asDate = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
 async function main() {
+  if (await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" }, select: { workspaceId: true } })) {
+    console.log("RosterIQ workspace already exists; skipping the demo seed to preserve live data.");
+    return;
+  }
   const payload = JSON.parse(execFileSync("python", ["-m", "engine.cli"], { cwd: process.cwd(), encoding: "utf8" })) as {
     month: string;
     brands: Array<{ id: string; name: string }>;
     pods: Array<{ id: string; name: string; lead_employee_id: string }>;
+    demo_gap: { employee_id: string; employee_name: string; brand_id: string; brand_name: string; process_id: string; process_name: string; date: string; note: string };
     config: {
       employees: Array<{ id: string; name: string; pod_id: string; active: boolean; max_consecutive_days: number; weekly_offs_per_week: number }>;
       processes: Array<{ id: string; brand_id: string; name: string; calendar_type: "ALL_365" | "DAILY_EXCEPT_HOLIDAYS" | "SUNDAYS_AND_HOLIDAYS_OFF"; active: boolean }>;
@@ -93,6 +98,50 @@ async function main() {
       rosterVersionId: version.id,
       issues: generated.issues as Prisma.InputJsonValue
     } });
+    await tx.rosterWorkspaceState.upsert({
+      where: { workspaceId: "default" },
+      create: {
+        workspaceId: "default",
+        state: {
+          month: payload.month,
+          brands,
+          pods,
+          config,
+          demo_gap: payload.demo_gap,
+          entries: generated.entries,
+          issues: generated.issues,
+          metrics: generated.metrics,
+          trace: generated.trace,
+          version: 1,
+          status: "DRAFT",
+          versions: [],
+          changelog: [],
+          notices: [],
+          decisions: pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" }))
+        } as Prisma.InputJsonValue,
+        revision: 1
+      },
+      update: {
+        state: {
+          month: payload.month,
+          brands,
+          pods,
+          config,
+          demo_gap: payload.demo_gap,
+          entries: generated.entries,
+          issues: generated.issues,
+          metrics: generated.metrics,
+          trace: generated.trace,
+          version: 1,
+          status: "DRAFT",
+          versions: [],
+          changelog: [],
+          notices: [],
+          decisions: pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" }))
+        } as Prisma.InputJsonValue,
+        revision: { increment: 1 }
+      }
+    });
   });
   const metrics = generated.metrics as { error_count: number; warning_count: number };
   console.log(`Seeded ${config.employees.length} employees, ${brands.length} brands, ${config.processes.length} processes, and ${generated.entries.length} roster cells for ${payload.month}.`);

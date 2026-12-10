@@ -39,15 +39,19 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{monthLabel}</span>
             <span className="rounded-full bg-emerald-100 px-3 py-2 text-emerald-900">{roster.status === "PENDING_APPROVAL" ? "Pending" : roster.status[0] + roster.status.slice(1).toLowerCase()} · v{roster.version}</span>
+            <span title={roster.persistenceStatus === "SAVED" ? "Workspace is saved to PostgreSQL" : "Workspace is running without database persistence"} className={`rounded-full px-3 py-2 text-xs ${roster.persistenceStatus === "SAVED" ? "bg-emerald-100 text-emerald-900" : roster.persistenceStatus === "SAVING" || roster.persistenceStatus === "CONNECTING" ? "bg-amber-100 text-amber-900" : "bg-rose-100 text-rose-900"}`}>
+              {roster.persistenceStatus === "SAVED" ? "Database saved" : roster.persistenceStatus === "SAVING" ? "Saving…" : roster.persistenceStatus === "CONNECTING" ? "Connecting…" : "Demo only"}
+            </span>
             <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">Health {roster.metrics ? `${roster.metrics.coverage_pct}% · ${roster.metrics.error_count} errors` : "—"}</span>
             <Link href="/notifications" aria-label="Notifications" className="rounded-full border border-emerald-950/10 bg-white px-3 py-2">Bell <span className="ml-1 font-semibold">{unread}</span></Link>
-            <select aria-label="Role switcher" value={roster.role} onChange={(event) => roster.setRole(event.target.value as typeof roster.role)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
+            {!roster.authEnabled && <select aria-label="Role switcher" value={roster.role} onChange={(event) => roster.setRole(event.target.value as typeof roster.role)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
               <option value="OPS_MANAGER">Ops Manager</option>
               <option value="POD_LEAD">Pod Lead</option>
               <option value="EMPLOYEE">Employee</option>
-            </select>
-            {roster.role === "POD_LEAD" && <select aria-label="Pod" value={roster.podId} onChange={(event) => roster.setPodId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>}
-            {roster.role === "EMPLOYEE" && <select aria-label="Employee" value={roster.employeeId} onChange={(event) => roster.setEmployeeId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.config?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>}
+            </select>}
+            {roster.authEnabled && <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.actor}</span>}
+            {!roster.authEnabled && roster.role === "POD_LEAD" && <select aria-label="Pod" value={roster.podId} onChange={(event) => roster.setPodId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>}
+            {!roster.authEnabled && roster.role === "EMPLOYEE" && <select aria-label="Employee" value={roster.employeeId} onChange={(event) => roster.setEmployeeId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.config?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>}
           </div>
         </header>
         <nav className="flex gap-2 overflow-auto border-b border-emerald-950/10 px-4 py-2 text-sm lg:hidden">

@@ -1,0 +1,19 @@
+import { auth } from "@/auth";
+import { NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const enabled = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+  if (!enabled) return NextResponse.json({ enabled: false, role: "OPS_MANAGER", employeeId: "e01" });
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ enabled: true, authenticated: false }, { status: 401 });
+  return NextResponse.json({
+    enabled: true,
+    authenticated: true,
+    role: session.user.role ?? "EMPLOYEE",
+    employeeId: session.user.employeeId ?? null,
+    email: session.user.email
+  });
+}

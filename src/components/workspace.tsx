@@ -42,6 +42,7 @@ export function Workspace() {
   const [explain, setExplain] = useState("");
 
   const config = roster.config!;
+  const canManageRoster = roster.role === "OPS_MANAGER";
   const dates = useMemo(() => [...new Set(roster.entries.map((entry) => entry.date))].sort(), [roster.entries]);
   const entryMap = useMemo(() => new Map(roster.entries.map((entry) => [`${entry.employee_id}|${entry.date}`, entry])), [roster.entries]);
   const brandName = new Map(roster.brands.map((brand) => [brand.id, brand.name]));
@@ -144,7 +145,7 @@ export function Workspace() {
             <h3 className="font-semibold">{focusEmployee.name}</h3>
             <p className="text-slate-500">Weekly offs {roster.metrics?.weekly_off_counts[focusEmployee.id] ?? 0} · Sundays worked {roster.metrics?.sunday_duty_counts[focusEmployee.id] ?? 0} · Holiday duty {roster.metrics?.holiday_duty_counts[focusEmployee.id] ?? 0}</p>
           </div>
-          <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap?.employee_name} leave on {roster.demoGap?.date}</button>
+          {canManageRoster && <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap?.employee_name} leave on {roster.demoGap?.date}</button>}
         </div>
         <p className="mt-2 text-slate-600">{roster.demoGap?.note}</p>
       </section>}
@@ -182,7 +183,7 @@ export function Workspace() {
         {!employees.length && <p className="p-4 text-sm text-slate-500">No employees match this view.</p>}
       </div>
 
-      {selected && selectedEntry && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+      {canManageRoster && selected && selectedEntry && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
         <h3 className="font-semibold">Edit {config.employees.find((employee) => employee.id === selected.employeeId)?.name} on {selected.date}</h3>
         <p className="mt-1 text-slate-500">Status {selectedEntry.status}{selectedEntry.locked ? " · locked" : ""} · source {selectedEntry.source}</p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -226,7 +227,7 @@ export function Workspace() {
               {candidates.slice(0, 4).map((candidate) => <article key={candidate.employee_id} className="rounded-xl border border-emerald-950/10 p-3">
                 <p className="font-medium">{candidate.employee_name} · {candidate.action} · score {candidate.score}</p>
                 <p className="mt-1 text-slate-600">{candidate.reasons.slice(0, 2).join(" ")} {candidate.costs_comp_off ? "Cost: 1 comp-off." : "No comp-off cost."}</p>
-                <button className="mt-2 rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-white" onClick={() => void roster.applyCandidate(activeIssue, candidate)}>Apply and revalidate</button>
+                {canManageRoster && <button className="mt-2 rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-white" onClick={() => void roster.applyCandidate(activeIssue, candidate)}>Apply and revalidate</button>}
               </article>)}
               {!candidates.length && <p className="text-slate-500">No ranked candidate for this issue.</p>}
             </div>

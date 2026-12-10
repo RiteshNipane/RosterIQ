@@ -1,0 +1,166 @@
+import { Prisma } from "@prisma/client";
+import { NextResponse } from "next/server";
+import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const authRequired = process.env.AUTH_ENABLED === "true" || process.env.NODE_ENV === "production";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function projectWorkspace(value: unknown, role: string, employeeId: string) {
+  if (!isRecord(value)) return value;
+  const state = value;
+  const configValue = state.config;
+  if (!isRecord(configValue)) return value;
+  const config = configValue;
+  const allEmployees: Record<string, unknown>[] = Array.isArray(config.employees) ? config.employees.filter((employee): employee is Record<string, unknown> => isRecord(employee)) : [];
+  const allPods: Record<string, unknown>[] = Array.isArray(state.pods) ? state.pods.filter((pod): pod is Record<string, unknown> => isRecord(pod)) : [];
+  const leadPod = role === "POD_LEAD" ? allPods.find((pod) => pod.lead_employee_id === employeeId) : undefined;
+  const visibleEmployees = allEmployees
+    .filter((employee) => employee.id === employeeId || (leadPod && employee.pod_id === leadPod.id))
+    .map((employee) => Object.fromEntries(Object.entries(employee).filter(([key]) => key !== "email")));
+  const visibleIds = new Set(visibleEmployees.map((employee) => String(employee.id)));
+  const visiblePods = role === "POD_LEAD" ? allPods.filter((pod) => pod.id === leadPod?.id) : [];
+  const visibleEntries = (rows: unknown) => Array.isArray(rows) ? rows.filter((entry) => isRecord(entry) && visibleIds.has(String(entry.employee_id))) : [];
+  const visibleMetrics = (metrics: unknown) => {
+    if (!isRecord(metrics)) return metrics;
+    const copy = { ...metrics };
+    for (const key of ["weekly_off_counts", "sunday_duty_counts", "holiday_duty_counts"]) {
+      if (isRecord(copy[key])) copy[key] = Object.fromEntries(Object.entries(copy[key]).filter(([id]) => visibleIds.has(id)));
+    }
+    return copy;
+  };
+  const visibleIssues = Array.isArray(state.issues) ? state.issues.filter((issue) => isRecord(issue)
+    && (typeof issue.employee_id !== "string" || visibleIds.has(issue.employee_id))) : [];
+  const fallbackEmployee = visibleEmployees.find((employee) => employee.id === employeeId);
+  const month = typeof state.month === "string" ? state.month : "2027-01";
+  const demoGap = isRecord(state.demo_gap) && visibleIds.has(String(state.demo_gap.employee_id))
+    ? state.demo_gap
+    : { employee_id: employeeId, employee_name: String(fallbackEmployee?.name ?? "Your roster"), brand_id: "", brand_name: "", process_id: "", process_name: "", date: `${month}-01`, note: "Review the roster assigned to your account." };
+  const versions = Array.isArray(state.versions) ? state.versions.filter((version): version is Record<string, unknown> => isRecord(version)).map((version) => ({
+    ...version,
+    entries: visibleEntries(version.entries),
+    metrics: visibleMetrics(version.metrics)
+  })) : [];
+  return {
+    ...state,
+    pods: visiblePods,
+    config: {
+      ...config,
+      employees: visibleEmployees,
+      assignments: Array.isArray(config.assignments) ? config.assignments.filter((item) => isRecord(item) && visibleIds.has(String(item.employee_id))) : [],
+      leaves: Array.isArray(config.leaves) ? config.leaves.filter((item) => isRecord(item) && visibleIds.has(String(item.employee_id))) : [],
+      preferences: Array.isArray(config.preferences) ? config.preferences.filter((item) => isRecord(item) && visibleIds.has(String(item.employee_id))) : []
+    },
+    demo_gap: demoGap,
+    entries: visibleEntries(state.entries),
+    issues: visibleIssues,
+    metrics: visibleMetrics(state.metrics),
+    trace: [],
+    versions,
+    changelog: [],
+    notices: Array.isArray(state.notices) ? state.notices.filter((notice) => isRecord(notice) && notice.recipient_employee_id === employeeId) : [],
+    decisions: Array.isArray(state.decisions) ? state.decisions.filter((decision) => isRecord(decision) && visiblePods.some((pod) => pod.id === decision.pod_id)) : []
+  };
+}
+
+export async function GET() {
+  const session = authRequired ? await auth() : null;
+  if (authRequired && !session?.user) return NextResponse.json({ error: "Sign in is required." }, { status: 401 });
+  if (authRequired && session?.user.role !== "OPS_MANAGER" && !session?.user.employeeId) {
+    return NextResponse.json({ error: "This account is not linked to a roster employee." }, { status: 403 });
+  }
+  try {
+    const saved = await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+    if (!saved && authRequired) return NextResponse.json({ error: "Roster workspace is not initialized. Run the database seed once." }, { status: 503 });
+    if (!saved) return new NextResponse(null, { status: 204 });
+    const state = authRequired && session?.user.role !== "OPS_MANAGER"
+      ? projectWorkspace(saved.state, session?.user.role ?? "EMPLOYEE", session?.user.employeeId ?? "")
+      : saved.state;
+    return NextResponse.json({ state, revision: saved.revision, updatedAt: saved.updatedAt.toISOString() });
+  } catch {
+    return NextResponse.json({ error: "RosterIQ database is unavailable. Check DATABASE_URL and apply the Prisma migration." }, { status: 503 });
+  }
+}
+
+export async function PUT(request: Request) {
+  if (authRequired) {
+    const session = await auth();
+    if (!session?.user) return NextResponse.json({ error: "Sign in is required." }, { status: 401 });
+    if (session.user.role !== "OPS_MANAGER") return NextResponse.json({ error: "Only the ops manager can change the roster workspace." }, { status: 403 });
+  }
+  try {
+    const raw = await request.text();
+    if (raw.length > 5_000_000) return NextResponse.json({ error: "Workspace state exceeds the 5 MB limit." }, { status: 413 });
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !("state" in parsed) || !("expectedRevision" in parsed)
+      || !(parsed.expectedRevision === null || (typeof parsed.expectedRevision === "number" && Number.isInteger(parsed.expectedRevision) && parsed.expectedRevision >= 0))) {
+      return NextResponse.json({ error: "Expected a workspace state and its database revision." }, { status: 400 });
+    }
+    const state = parsed.state;
+    const expectedRevision = parsed.expectedRevision as number | null;
+    if (!isRecord(state) || !isRecord(state.config) || !Array.isArray(state.config.employees) || !Array.isArray(state.pods) || !Array.isArray(state.entries) || !Array.isArray(state.brands)) {
+      return NextResponse.json({ error: "Workspace state is missing required roster data." }, { status: 400 });
+    }
+    const employees = state.config.employees.filter(isRecord);
+    const pods = state.pods.filter(isRecord);
+    for (const employee of employees) {
+      if (typeof employee.id !== "string" || typeof employee.name !== "string") return NextResponse.json({ error: "Every employee needs an ID and name." }, { status: 400 });
+      if (typeof employee.email === "string" && employee.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email.trim())) {
+        return NextResponse.json({ error: "Employee sign-in emails must be valid addresses." }, { status: 400 });
+      }
+    }
+    const saved = await prisma.$transaction(async (tx) => {
+      const current = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+      if ((!current && expectedRevision !== null) || (current && current.revision !== expectedRevision)) throw new Error("REVISION_CONFLICT");
+      const podIds = new Set<string>();
+      for (const pod of pods) {
+        if (typeof pod.id !== "string" || typeof pod.name !== "string") continue;
+        podIds.add(pod.id);
+        await tx.pod.upsert({ where: { id: pod.id }, create: { id: pod.id, name: pod.name }, update: { name: pod.name } });
+      }
+      const employeeIds = new Set<string>();
+      for (const employee of employees) {
+        const id = String(employee.id);
+        employeeIds.add(id);
+        const email = typeof employee.email === "string" && employee.email.trim() ? employee.email.trim().toLowerCase() : undefined;
+        const requestedPod = typeof employee.pod_id === "string" && podIds.has(employee.pod_id) ? employee.pod_id : null;
+        const lead = pods.some((pod) => pod.lead_employee_id === id);
+        const active = typeof employee.active === "boolean" ? employee.active : true;
+        const maxConsecutiveDays = typeof employee.max_consecutive_days === "number" ? employee.max_consecutive_days : 6;
+        const weeklyOffsPerWeek = typeof employee.weekly_offs_per_week === "number" ? employee.weekly_offs_per_week : 1;
+        await tx.employee.upsert({
+          where: { id },
+          create: { id, name: String(employee.name), email: email ?? `${id}@unlinked.rosteriq.local`, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek },
+          update: { name: String(employee.name), ...(email ? { email } : {}), podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek }
+        });
+      }
+      for (const pod of pods) {
+        if (typeof pod.id !== "string" || typeof pod.name !== "string") continue;
+        const leadEmployeeId = typeof pod.lead_employee_id === "string" && employeeIds.has(pod.lead_employee_id) ? pod.lead_employee_id : null;
+        await tx.pod.update({ where: { id: pod.id }, data: { leadEmployeeId } });
+      }
+      if (!current) {
+        return tx.rosterWorkspaceState.create({ data: { workspaceId: "default", state: state as Prisma.InputJsonValue, revision: 1 } });
+      }
+      const changed = await tx.rosterWorkspaceState.updateMany({
+        where: { workspaceId: "default", revision: expectedRevision! },
+        data: { state: state as Prisma.InputJsonValue, revision: { increment: 1 } }
+      });
+      if (changed.count !== 1) throw new Error("REVISION_CONFLICT");
+      return tx.rosterWorkspaceState.findUniqueOrThrow({ where: { workspaceId: "default" } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return NextResponse.json({ revision: saved.revision, updatedAt: saved.updatedAt.toISOString() });
+  } catch (error) {
+    if (error instanceof SyntaxError) return NextResponse.json({ error: "Workspace state must be valid JSON." }, { status: 400 });
+    if (error instanceof Error && (error.message === "REVISION_CONFLICT" || error.message.includes("P2002") || error.message.includes("P2034"))) {
+      return NextResponse.json({ error: "The workspace changed in another session. Reload before saving." }, { status: 409 });
+    }
+    return NextResponse.json({ error: "RosterIQ could not save workspace state. Check the database migration and connection." }, { status: 503 });
+  }
+}

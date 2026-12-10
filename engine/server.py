@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import hmac
+import os
 from dataclasses import asdict, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from .cli import demo_json
+from .bridge import run as run_bridge
 from .compare import compare_plans
 from .generate import generate_roster
 from .regenerate import regenerate
@@ -24,6 +27,13 @@ def _plain(value: Any) -> Any:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _authorized(self) -> bool:
+        expected = os.environ.get("ROSTERIQ_ENGINE_API_KEY", "")
+        if not expected:
+            return True
+        supplied = self.headers.get("Authorization", "")
+        return hmac.compare_digest(supplied, f"Bearer {expected}")
+
     def _send(self, status: int, payload: object) -> None:
         body = json.dumps(_plain(payload), separators=(",", ":")).encode("utf-8")
         self.send_response(status)
@@ -47,8 +57,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
+            if not self._authorized():
+                self._send(401, {"error": "Unauthorized."})
+                return
             length = int(self.headers.get("Content-Length", "0"))
+            if length > 5_000_000:
+                self._send(413, {"error": "Request exceeds the 5 MB limit."})
+                return
             payload = json.loads(self.rfile.read(length))
+            if self.path == "/bridge":
+                self._send(200, run_bridge(payload))
+                return
             config = config_from_dict(payload["config"])
             entries = [entry_from_dict(row) for row in payload.get("entries", [])]
             if self.path == "/roster/generate":
@@ -76,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    address = ("127.0.0.1", 8000)
+    address = (os.environ.get("HOST", "0.0.0.0"), int(os.environ.get("PORT", "8000")))
     print(f"RosterIQ Python engine listening at http://{address[0]}:{address[1]}")
     ThreadingHTTPServer(address, Handler).serve_forever()
 

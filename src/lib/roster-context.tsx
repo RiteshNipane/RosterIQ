@@ -1,16 +1,18 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { callEngine } from "./engine-client";
 import type {
   AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload,
   EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision,
-  RosterStatus, VersionSnapshot
+  PersistenceStatus, RosterStatus, VersionSnapshot, WorkspaceSnapshot
 } from "./types";
 
 type RosterApi = {
   ready: boolean;
   busy: boolean;
+  persistenceStatus: PersistenceStatus;
+  authEnabled: boolean;
   error: string;
   toast: string;
   role: AppRole;
@@ -52,13 +54,27 @@ type RosterApi = {
   submitForApproval: () => Promise<void>;
   reviewPod: (decision: "APPROVED" | "REJECTED", comment: string) => Promise<void>;
   publish: () => Promise<void>;
-  markAllRead: () => void;
-  markRead: (id: string) => void;
+  markAllRead: () => Promise<void>;
+  markRead: (id: string) => Promise<void>;
   visibleNotices: Notice[];
   actor: string;
 };
 
 const RosterContext = createContext<RosterApi | null>(null);
+
+function isWorkspaceSnapshot(value: unknown): value is WorkspaceSnapshot {
+  if (!value || typeof value !== "object") return false;
+  const snapshot = value as Partial<WorkspaceSnapshot>;
+  return typeof snapshot.month === "string"
+    && typeof snapshot.config === "object" && snapshot.config !== null
+    && Array.isArray(snapshot.brands) && Array.isArray(snapshot.pods)
+    && Array.isArray(snapshot.entries) && Array.isArray(snapshot.issues)
+    && Array.isArray(snapshot.trace) && Array.isArray(snapshot.versions)
+    && Array.isArray(snapshot.changelog) && Array.isArray(snapshot.notices)
+    && Array.isArray(snapshot.decisions) && typeof snapshot.metrics === "object"
+    && typeof snapshot.version === "number" && typeof snapshot.status === "string"
+    && typeof snapshot.demo_gap === "object" && snapshot.demo_gap !== null;
+}
 
 function stamp(): string {
   return new Date().toISOString();
@@ -71,6 +87,8 @@ function newId(): string {
 export function RosterProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>("CONNECTING");
+  const [authEnabled, setAuthEnabled] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [role, setRole] = useState<AppRole>("OPS_MANAGER");
@@ -91,6 +109,9 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [decisions, setDecisions] = useState<PodDecision[]>([]);
   const [comparison, setComparison] = useState<PlanComparison | null>(null);
+  const persistenceEnabled = useRef(false);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const persistenceRevision = useRef<number | null>(null);
 
   const actor = role === "OPS_MANAGER" ? "Ops Manager" : role === "POD_LEAD" ? `Pod lead ${podId}` : employeeId;
 
@@ -100,6 +121,18 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       ...result.notices.map((notice) => ({ ...notice, id: newId(), read: false, created_at: stamp() })),
       ...current
     ]);
+  }
+
+  async function loadSession() {
+    const response = await fetch("/api/session", { cache: "no-store" });
+    if (!response.ok) throw new Error("Could not verify the current user session.");
+    const data = await response.json() as { enabled: boolean; authenticated?: boolean; role?: AppRole; employeeId?: string | null };
+    setAuthEnabled(data.enabled);
+    if (data.enabled && data.authenticated) {
+      setRole(data.role ?? "EMPLOYEE");
+      setEmployeeId(data.employeeId ?? "");
+    }
+    return data;
   }
 
   function log(action: string, detail: string) {
@@ -117,7 +150,58 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    callEngine<DemoPayload>({ op: "demo" }).then((payload) => {
+    async function loadWorkspace() {
+      const session = await loadSession();
+      let snapshot: WorkspaceSnapshot | null = null;
+      try {
+        const response = await fetch("/api/workspace-state", { cache: "no-store" });
+        if (response.status !== 204 && !response.ok) throw new Error("Database is not available.");
+        persistenceEnabled.current = true;
+        if (response.status !== 204) {
+          const saved = await response.json() as { state?: unknown; revision?: number };
+          if (isWorkspaceSnapshot(saved.state)) snapshot = saved.state;
+          if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+        }
+      } catch {
+        persistenceEnabled.current = false;
+        if (!cancelled) setPersistenceStatus(session.enabled ? "ERROR" : "DEMO_ONLY");
+        if (session.enabled) {
+          if (!cancelled) setError("The authenticated workspace database is unavailable or not initialized. Apply migrations and seed the initial roster.");
+          return;
+        }
+      }
+      if (cancelled) return;
+      if (snapshot) {
+        setBrands(snapshot.brands);
+        setPods(snapshot.pods);
+        setConfig(snapshot.config);
+        setEntries(snapshot.entries);
+        setIssues(snapshot.issues);
+        setMetrics(snapshot.metrics);
+        setTrace(snapshot.trace);
+        setDemoGap(snapshot.demo_gap);
+        setVersion(snapshot.version);
+        setStatus(snapshot.status);
+        setVersions(snapshot.versions);
+        setChangelog(snapshot.changelog);
+        setNotices(snapshot.notices);
+        setDecisions(snapshot.decisions);
+        const signedInEmployee = session.enabled && session.authenticated ? session.employeeId ?? "" : snapshot.demo_gap.employee_id;
+        setPodId(session.enabled && session.authenticated && session.role === "POD_LEAD"
+          ? snapshot.pods.find((pod) => pod.lead_employee_id === signedInEmployee)?.id ?? ""
+          : snapshot.pods[0]?.id ?? "pod1");
+        setEmployeeId(signedInEmployee);
+        setPersistenceStatus("SAVED");
+        setReady(true);
+        return;
+      }
+      if (session.enabled) {
+        setPersistenceStatus("ERROR");
+        setError("The saved database workspace is missing or invalid. Run the database seed once.");
+        return;
+      }
+      if (persistenceEnabled.current) setPersistenceStatus("SAVING");
+      const payload = await callEngine<DemoPayload>({ op: "demo" });
       if (cancelled) return;
       setBrands(payload.brands);
       setPods(payload.pods);
@@ -127,15 +211,49 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setMetrics(payload.generated.metrics);
       setTrace(payload.generated.trace);
       setDemoGap(payload.demo_gap);
-      setPodId(payload.pods[0]?.id ?? "pod1");
-      setEmployeeId(payload.demo_gap.employee_id);
+      const signedInEmployee = session.enabled && session.authenticated ? session.employeeId ?? "" : payload.demo_gap.employee_id;
+      setPodId(session.enabled && session.authenticated && session.role === "POD_LEAD"
+        ? payload.pods.find((pod) => pod.lead_employee_id === signedInEmployee)?.id ?? ""
+        : payload.pods[0]?.id ?? "pod1");
+      setEmployeeId(signedInEmployee);
       setDecisions(payload.pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
       setReady(true);
-    }).catch((reason: unknown) => {
+    }
+    loadWorkspace().catch((reason: unknown) => {
       if (!cancelled) setError(reason instanceof Error ? reason.message : "The Python engine could not load the demo.");
     });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (!ready || !config || !metrics || !persistenceEnabled.current || (authEnabled && role !== "OPS_MANAGER")) return;
+    const snapshot: WorkspaceSnapshot = {
+      month: config.month, brands, pods, config, demo_gap: demoGap!, entries, issues, metrics, trace,
+      version, status, versions, changelog, notices, decisions
+    };
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setPersistenceStatus("SAVING");
+      saveQueue.current = saveQueue.current.catch(() => undefined).then(async () => {
+        const response = await fetch("/api/workspace-state", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state: snapshot, expectedRevision: persistenceRevision.current })
+        });
+        if (response.status === 409) throw new Error("The workspace changed in another session. Reload to bring in the latest review or leave update.");
+        if (!response.ok) throw new Error("Workspace save failed.");
+        const saved = await response.json() as { revision?: number };
+        if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+        if (!cancelled) setPersistenceStatus("SAVED");
+      }).catch((reason: unknown) => {
+        if (!cancelled) {
+          setPersistenceStatus("ERROR");
+          setToast(reason instanceof Error ? reason.message : "Workspace save failed.");
+        }
+      });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [ready, authEnabled, role, brands, pods, config, entries, issues, metrics, trace, demoGap, version, status, versions, changelog, notices, decisions]);
 
   async function validateEntries(next: Entry[], nextConfig = config!) {
     const result = await callEngine<{ issues: Issue[] }>({ op: "validate", config: nextConfig, entries: next });
@@ -316,11 +434,30 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   async function requestLeave(leave: Leave) {
     if (!config) return;
+    let persistedNotice: Notice | undefined;
+    if (authEnabled) {
+      const response = await fetch("/api/leaves", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(leave)
+      });
+      if (!response.ok) {
+        setToast("The leave request could not be saved. Check your linked employee account and try again.");
+        return;
+      }
+      const saved = await response.json() as { notice?: Notice; revision?: number };
+      persistedNotice = saved.notice;
+      if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+    }
     const next = { ...config, leaves: [...config.leaves, leave] };
     setConfig(next);
     const owner = config.employees.find((employee) => employee.id === leave.employee_id);
     const lead = pods.find((pod) => pod.id === owner?.pod_id)?.lead_employee_id ?? "";
-    await pushNotices("leave_requested", { employee_name: owner?.name ?? leave.employee_id, pod_lead_id: lead, leave_type: leave.type, date_from: leave.date_from, date_to: leave.date_to });
+    if (authEnabled) {
+      if (persistedNotice) setNotices((current) => [persistedNotice!, ...current]);
+    } else {
+      await pushNotices("leave_requested", { employee_name: owner?.name ?? leave.employee_id, pod_lead_id: lead, leave_type: leave.type, date_from: leave.date_from, date_to: leave.date_to });
+    }
     log("leave-request", `${leave.employee_id} ${leave.date_from} to ${leave.date_to}`);
     setToast("Leave request sent to the ops manager and pod lead.");
   }
@@ -343,6 +480,16 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         dates: [leave.date_from]
       });
       const nextIssues = await validateEntries(result.entries, nextConfig);
+      if (authEnabled) {
+        const response = await fetch("/api/leaves", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...leave, decision })
+        });
+        if (!response.ok) throw new Error("The leave decision could not be saved.");
+        const saved = await response.json() as { revision?: number };
+        if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+      }
       forkPublished(entries);
       setConfig(nextConfig);
       setEntries(result.entries);
@@ -377,9 +524,28 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   async function reviewPod(decision: "APPROVED" | "REJECTED", comment: string) {
     const pod = pods.find((item) => item.id === podId);
     if (!pod) return;
+    let persistedNotice: Notice | undefined;
+    if (authEnabled) {
+      const response = await fetch("/api/workspace-state/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, comment })
+      });
+      if (!response.ok) {
+        setToast(response.status === 409 ? "This review is no longer pending. Refresh the workspace." : "Your review could not be saved.");
+        return;
+      }
+      const saved = await response.json() as { notice?: Notice; revision?: number };
+      persistedNotice = saved.notice;
+      if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+    }
     setDecisions((current) => current.map((item) => item.pod_id === podId ? { ...item, status: decision, comment } : item));
     if (decision === "REJECTED") setStatus("DRAFT");
-    await pushNotices("pod_reviewed", { decision: decision.toLowerCase(), pod_name: pod.name, version, comment });
+    if (authEnabled) {
+      if (persistedNotice) setNotices((current) => [persistedNotice!, ...current]);
+    } else {
+      await pushNotices("pod_reviewed", { decision: decision.toLowerCase(), pod_name: pod.name, version, comment });
+    }
     log("pod-review", `${pod.name} ${decision}. ${comment}`);
     setToast(`${pod.name} ${decision.toLowerCase()}.`);
   }
@@ -412,13 +578,27 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     });
   }, [notices, role, pods, podId, employeeId]);
 
+  async function setReadNoticeIds(ids: string[]) {
+    if (authEnabled) {
+      const response = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+      if (!response.ok) {
+        setToast("Notification read state could not be saved.");
+        return;
+      }
+      const saved = await response.json() as { revision?: number };
+      if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+    }
+    const selectedIds = new Set(ids);
+    setNotices((current) => current.map((notice) => selectedIds.has(notice.id) ? { ...notice, read: true } : notice));
+  }
+
   const value: RosterApi = {
-    ready, busy, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, issues, metrics, trace, demoGap,
+    ready, busy, persistenceStatus, authEnabled, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, issues, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, dismissToast: () => setToast(""),
     generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, runWhatIf, updateConfig, updatePods, regenerateSetup,
     decideLeave, requestLeave, submitForApproval, reviewPod, publish, visibleNotices, actor,
-    markAllRead: () => setNotices((current) => current.map((notice) => visibleNotices.some((item) => item.id === notice.id) ? { ...notice, read: true } : notice)),
-    markRead: (id: string) => setNotices((current) => current.map((notice) => notice.id === id ? { ...notice, read: true } : notice))
+    markAllRead: () => setReadNoticeIds(visibleNotices.filter((notice) => !notice.read).map((notice) => notice.id)),
+    markRead: (id: string) => setReadNoticeIds([id])
   };
 
   return <RosterContext.Provider value={value}>{children}</RosterContext.Provider>;

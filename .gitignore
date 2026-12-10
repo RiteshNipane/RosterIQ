@@ -4,8 +4,10 @@ out/
 coverage/
 *.tsbuildinfo
 .env
+.env.local
+.env.development
+.env.production
 .env.*.local
-prisma/migrations/
 __pycache__/
 *.pyc
 .pytest_cache/

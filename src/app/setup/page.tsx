@@ -33,6 +33,9 @@ export default function SetupPage() {
   const [avoidDay, setAvoidDay] = useState("1");
   const [ruleDateFrom, setRuleDateFrom] = useState("");
   const [ruleDateTo, setRuleDateTo] = useState("");
+  const [employeeEmail, setEmployeeEmail] = useState("");
+  const [linkedEmployeeId, setLinkedEmployeeId] = useState(roster.config?.employees[0]?.id ?? "");
+  const [linkedEmployeeEmail, setLinkedEmployeeEmail] = useState("");
 
   if (!config) return null;
 
@@ -41,17 +44,25 @@ export default function SetupPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Team setup</h2>
-          <p className="text-sm text-slate-500">Changes stay in this session and are sent to the Python engine. Regenerate after structural edits.</p>
+          <p className="text-sm text-slate-500">Changes autosave to the workspace database when configured and are sent to the Python engine. Regenerate after structural edits.</p>
         </div>
         {roster.role === "OPS_MANAGER" && <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white" onClick={() => void roster.regenerateSetup()}>Regenerate draft</button>}
       </div>
 
       <section className="grid gap-4 lg:grid-cols-2">
-        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `e${Date.now()}`; roster.updateConfig((current, brands) => ({ brands, config: { ...current, employees: [...current.employees, { id, name: employeeName || "New employee", pod_id: employeePodId || null, active: true, max_consecutive_days: 6, weekly_offs_per_week: 1 }] } }), `Added employee ${employeeName || "New employee"}.`); setEmployeeName(""); }}>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `e${Date.now()}`; roster.updateConfig((current, brands) => ({ brands, config: { ...current, employees: [...current.employees, { id, name: employeeName || "New employee", email: employeeEmail.trim().toLowerCase(), pod_id: employeePodId || null, active: true, max_consecutive_days: 6, weekly_offs_per_week: 1 }] } }), `Added employee ${employeeName || "New employee"}.`); setEmployeeName(""); setEmployeeEmail(""); }}>
           <h3 className="font-semibold">Add employee</h3>
           <input aria-label="Employee name" required value={employeeName} onChange={(event) => setEmployeeName(event.target.value)} placeholder="Employee name" className="mt-3 w-full rounded-lg border px-3 py-2" />
+          <input aria-label="Employee sign-in email" type="email" required value={employeeEmail} onChange={(event) => setEmployeeEmail(event.target.value)} placeholder="Google sign-in email" className="mt-2 w-full rounded-lg border px-3 py-2" />
           <select aria-label="Employee pod" value={employeePodId} onChange={(event) => setEmployeePodId(event.target.value)} className="mt-2 w-full rounded-lg border px-3 py-2"><option value="">No pod</option>{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add employee</button>
+        </form>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const email = linkedEmployeeEmail.trim().toLowerCase(); roster.updateConfig((current, brands) => ({ brands, config: { ...current, employees: current.employees.map((employee) => employee.id === linkedEmployeeId ? { ...employee, email } : employee) } }), `Linked sign-in email for ${linkedEmployeeId}.`); setLinkedEmployeeEmail(""); }}>
+          <h3 className="font-semibold">Link an existing employee account</h3>
+          <select aria-label="Existing employee" value={linkedEmployeeId} onChange={(event) => setLinkedEmployeeId(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}{employee.email ? ` · ${employee.email}` : ""}</option>)}</select>
+          <input aria-label="Existing employee sign-in email" type="email" required value={linkedEmployeeEmail} onChange={(event) => setLinkedEmployeeEmail(event.target.value)} placeholder="Google sign-in email" className="mt-2 w-full rounded-lg border px-3 py-2" />
+          <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Save account link</button>
+          <p className="mt-2 text-xs text-slate-500">The employee signs in with this exact Google account. Pod lead access follows the pod lead assignment.</p>
         </form>
         <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const id = `pod${Date.now()}`; roster.updatePods([...roster.pods, { id, name: podName || "New pod", lead_employee_id: podLeadId }]); setPodName(""); }}>
           <h3 className="font-semibold">Add pod</h3>
@@ -99,9 +110,11 @@ export default function SetupPage() {
           <select aria-label="Holiday brand" value={holidayBrand} onChange={(event) => setHolidayBrand(event.target.value)} className="mt-2 w-full rounded-lg border px-3 py-2"><option value="">Global</option>{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white" disabled={roster.role !== "OPS_MANAGER"}>Add holiday</button>
         </form>
-        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const leave: Leave = { employee_id: leaveEmployee, date_from: leaveFrom, date_to: leaveTo, type: "PLANNED", status: "PENDING" }; void roster.requestLeave(leave); }}>
+        <form className="rounded-2xl border border-emerald-950/10 bg-white p-4" onSubmit={(event) => { event.preventDefault(); const leave: Leave = { employee_id: roster.authEnabled && roster.role !== "OPS_MANAGER" ? roster.employeeId : leaveEmployee, date_from: leaveFrom, date_to: leaveTo, type: "PLANNED", status: "PENDING" }; void roster.requestLeave(leave); }}>
           <h3 className="font-semibold">Request leave</h3>
-          <select aria-label="Leave employee" value={leaveEmployee} onChange={(event) => setLeaveEmployee(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
+          {(!roster.authEnabled || roster.role === "OPS_MANAGER")
+            ? <select aria-label="Leave employee" value={leaveEmployee} onChange={(event) => setLeaveEmployee(event.target.value)} className="mt-3 w-full rounded-lg border px-3 py-2">{config.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>
+            : <p className="mt-3 rounded-lg bg-canvas px-3 py-2">Requesting for {config.employees.find((employee) => employee.id === roster.employeeId)?.name ?? "your linked account"}</p>}
           <div className="mt-2 flex gap-2"><input aria-label="Leave from" value={leaveFrom} onChange={(event) => setLeaveFrom(event.target.value)} className="w-full rounded-lg border px-3 py-2" /><input aria-label="Leave to" value={leaveTo} onChange={(event) => setLeaveTo(event.target.value)} className="w-full rounded-lg border px-3 py-2" /></div>
           <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm text-white">Request leave</button>
         </form>
