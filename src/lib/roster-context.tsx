@@ -112,6 +112,15 @@ function hasLegacyFourFloaterDemo(snapshot: WorkspaceSnapshot): boolean {
   return hasOldBackupAssignments && !hasNewFloaters;
 }
 
+function hasIncompleteFloaterMigration(snapshot: WorkspaceSnapshot): boolean {
+  const originalSeed = snapshot.versions.find((version) => version.version === 1)?.config;
+  const migrated = snapshot.changelog.some((item) => item.action === "demo-seed-migration" && item.detail.includes("Added four trained floaters"));
+  const alreadyRebalanced = snapshot.changelog.some((item) => item.action === "demo-floater-repair");
+  if (!migrated || alreadyRebalanced || originalSeed?.employees.length !== 34) return false;
+  const originalFloaters = new Set(["e31", "e32", "e33", "e34"]);
+  return originalSeed.assignments.some((assignment) => originalFloaters.has(assignment.employee_id) && assignment.role === "BACKUP");
+}
+
 function newId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -218,7 +227,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         let migratedLegacyFloaters = false;
         const legacyDemoPreferences = hasLegacyDemoPreferenceConflicts(snapshot);
         const legacyFourFloaters = hasLegacyFourFloaterDemo(snapshot);
-        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER" && (legacyDemoPreferences || legacyFourFloaters)) {
+        const incompleteFloaterMigration = hasIncompleteFloaterMigration(snapshot);
+        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER" && (legacyDemoPreferences || legacyFourFloaters || incompleteFloaterMigration)) {
           const previous = snapshot;
           let nextConfig: EngineConfig = {
             ...previous.config,
@@ -228,14 +238,14 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
           };
           try {
             const canonical = await callEngine<DemoPayload>({ op: "demo" });
-            if (legacyFourFloaters) {
-              const oldFloaterIds = new Set(["e31", "e32", "e33", "e34"]);
-              const newFloaterIds = new Set(canonical.config.employees.slice(34).map((employee) => employee.id));
-              const preservedAssignments = nextConfig.assignments.filter((assignment) => !(oldFloaterIds.has(assignment.employee_id) && assignment.role === "BACKUP"));
-              const balancedFloaterAssignments = canonical.config.assignments.filter((assignment) => assignment.role === "BACKUP" && newFloaterIds.has(assignment.employee_id));
+            if (legacyFourFloaters || incompleteFloaterMigration) {
+              const floaterIds = new Set(canonical.config.employees.slice(30, 38).map((employee) => employee.id));
+              const existingEmployeeIds = new Set(nextConfig.employees.map((employee) => employee.id));
+              const preservedAssignments = nextConfig.assignments.filter((assignment) => !(floaterIds.has(assignment.employee_id) && assignment.role === "BACKUP"));
+              const balancedFloaterAssignments = canonical.config.assignments.filter((assignment) => assignment.role === "BACKUP" && floaterIds.has(assignment.employee_id));
               nextConfig = {
                 ...nextConfig,
-                employees: [...nextConfig.employees, ...canonical.config.employees.slice(34)],
+                employees: [...nextConfig.employees, ...canonical.config.employees.filter((employee) => floaterIds.has(employee.id) && !existingEmployeeIds.has(employee.id))],
                 assignments: [...preservedAssignments, ...balancedFloaterAssignments]
               };
             }
@@ -266,17 +276,18 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
               }],
               decisions: previous.pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })),
               changelog: [{
-                id: newId(), actor: "Ops Manager", action: "demo-seed-migration",
+                id: newId(), actor: "Ops Manager", action: incompleteFloaterMigration ? "demo-floater-repair" : "demo-seed-migration",
                 detail: [
                   legacyFourFloaters ? "Added four trained floaters and balanced demo backup assignments to a maximum of two processes per floater per date." : "",
+                  incompleteFloaterMigration ? "Rebalanced demo backup assignments across all eight floaters and regenerated coverage." : "",
                   legacyDemoPreferences ? "Removed the demo fixture's conflicting extra avoid-day preferences." : "",
                   "Regenerated the roster as a draft; the previous roster is saved in Versions and audit."
                 ].filter(Boolean).join(" "),
                 at: migratedAt
               }, ...previous.changelog]
             };
-            migratedDemoPreferences = true;
-            migratedLegacyFloaters = legacyFourFloaters;
+            migratedDemoPreferences = legacyDemoPreferences;
+            migratedLegacyFloaters = legacyFourFloaters || incompleteFloaterMigration;
           } catch {
             // Keep the saved roster available if the one-time draft regeneration is temporarily unavailable.
           }
