@@ -142,7 +142,7 @@ async function main() {
         revision: { increment: 1 }
       }
     });
-  });
+  }, { maxWait: 10_000, timeout: 60_000 });
   const metrics = generated.metrics as { error_count: number; warning_count: number };
   console.log(`Seeded ${config.employees.length} employees, ${brands.length} brands, ${config.processes.length} processes, and ${generated.entries.length} roster cells for ${payload.month}.`);
   console.log(`The generated draft has ${metrics.error_count} hard errors and ${metrics.warning_count} warnings.`);
