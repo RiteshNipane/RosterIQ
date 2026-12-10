@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useRoster } from "@/lib/roster-context";
 import type { Leave } from "@/lib/types";
+import { SetupCatalog } from "@/components/setup-catalog";
 
 export default function SetupPage() {
   const roster = useRoster();
@@ -246,6 +247,8 @@ export default function SetupPage() {
           </div>)}
         </div>
       </section>
+
+      <SetupCatalog config={config} brands={roster.brands} pods={roster.pods} role={roster.role} updateConfig={roster.updateConfig} updatePods={roster.updatePods} />
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
         <h3 className="font-semibold">Pods, people, and rules already loaded</h3>

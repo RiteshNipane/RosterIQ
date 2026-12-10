@@ -4,7 +4,8 @@ from .types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Le
 
 MONTH = "2027-01"
 # Sundays on this brand are already covered by the designated backup. The scripted
-# change-demo uses the required day where the single owner is the only person working.
+# The seeded change-demo uses a date where a trained backup can cover without creating
+# a second hard error when their weekly off is swapped.
 DEMO_GAP = {
     "employee_id": "e01",
     "employee_name": "Aarav Mehta",
@@ -12,15 +13,15 @@ DEMO_GAP = {
     "brand_name": "Aster Home",
     "process_id": "p01-cs",
     "process_name": "Customer Support",
-    "date": "2027-01-02",
-    "note": "Required ALL_365 day where Aarav Mehta is the only working assignee. Applying leave here opens a visible coverage gap.",
+    "date": "2027-01-07",
+    "note": "Required ALL_365 day where Aarav Mehta is the only working assignee. Applying leave here opens a coverage gap that a trained backup can resolve without creating another hard error.",
 }
 EMPLOYEE_NAMES = [
     "Aarav Mehta", "Anaya Rao", "Ishaan Shah", "Diya Nair", "Rohan Iyer", "Mira Kapoor", "Kabir Das", "Sara Menon",
     "Dev Patel", "Nisha Sen", "Arjun Bose", "Tara Kulkarni", "Neil Thomas", "Aditi Jain", "Veer Sethi", "Leela Roy",
     "Karan Pillai", "Ira Dutta", "Adil Khan", "Maya Reddy", "Riya Sharma", "Sahil Verma", "Kavya Joshi", "Rehan Ali",
     "Meera Ghosh", "Vikram Rao", "Ishita Paul", "Om Malhotra", "Zoya Fernandes", "Krish Bhat", "Sana Qureshi", "Ankit Rao",
-    "Pooja Nambiar", "Rahul Arora",
+    "Pooja Nambiar", "Rahul Arora", "Nitin Desai", "Priya Kulkarni", "Aman Sethi", "Rhea Kapoor",
 ]
 BRAND_NAMES = [
     "Aster Home", "Mellow Skin", "Nadi Naturals", "Copper Kettle", "Northstar Kids", "Mitti Studio", "Goodday Pantry", "Serein Living",
@@ -56,11 +57,14 @@ def create_demo_data() -> tuple[EngineConfig, list[dict[str, str]], list[dict[st
         cs, retention = f"p{index + 1:02d}-cs", f"p{index + 1:02d}-ret"
         add_process(cs, brand_id, "Customer Support", cs_calendar, [owner])
         add_process(retention, brand_id, "Retention", ret_calendar, [owner])
-        assignments.append(Assignment(f"e{31 + index % 4:02d}", cs, "BACKUP", 2))
+        backup_base = index * 2 % 8
+        assignments.append(Assignment(f"e{31 + backup_base:02d}", cs, "BACKUP", 2))
         if index != 0:
-            assignments.append(Assignment(f"e{31 + (index + 2) % 4:02d}", cs, "BACKUP", 2))
-        assignments.append(Assignment(f"e{31 + (index + 1) % 4:02d}", retention, "BACKUP", 2))
-        assignments.append(Assignment(f"e{31 + (index + 3) % 4:02d}", retention, "BACKUP", 2))
+            assignments.append(Assignment(f"e{31 + (backup_base + 1) % 8:02d}", cs, "BACKUP", 2))
+        if index == 16:
+            assignments.append(Assignment("e38", cs, "BACKUP", 2))
+        assignments.append(Assignment(f"e{31 + (backup_base + 2) % 8:02d}", retention, "BACKUP", 2))
+        assignments.append(Assignment(f"e{31 + (backup_base + 3) % 8:02d}", retention, "BACKUP", 2))
 
     # 2 brands with 3 employees on separate processes (b21 Aurum Beauty, b22 Orbit Outdoors)
     # b21: e21 (CS), e22 (Retention), e23 (NDR) + cross-process backups
@@ -83,14 +87,14 @@ def create_demo_data() -> tuple[EngineConfig, list[dict[str, str]], list[dict[st
 
     # 2 brands with 2 employees (b23 Juniper Foods, b24 Studio Kasa)
     add_process("p23-cs", "b23", "Customer Support", "SUNDAYS_AND_HOLIDAYS_OFF", ["e27"], 1, 80)
-    assignments.extend([Assignment("e33", "p23-cs", "BACKUP", 10), Assignment("e31", "p23-cs", "BACKUP", 10)])
+    assignments.extend([Assignment("e35", "p23-cs", "BACKUP", 10), Assignment("e36", "p23-cs", "BACKUP", 10)])
     add_process("p23-abandoned-cart", "b23", "Abandoned Cart", "SUNDAYS_AND_HOLIDAYS_OFF", ["e28"], 1, 80)
-    assignments.extend([Assignment("e33", "p23-abandoned-cart", "BACKUP", 10), Assignment("e31", "p23-abandoned-cart", "BACKUP", 10)])
+    assignments.extend([Assignment("e35", "p23-abandoned-cart", "BACKUP", 10), Assignment("e36", "p23-abandoned-cart", "BACKUP", 10)])
 
     add_process("p24-cs", "b24", "Customer Support", "DAILY_EXCEPT_HOLIDAYS", ["e29"], 1, 80)
-    assignments.extend([Assignment("e34", "p24-cs", "BACKUP", 10), Assignment("e32", "p24-cs", "BACKUP", 10)])
+    assignments.extend([Assignment("e37", "p24-cs", "BACKUP", 10), Assignment("e38", "p24-cs", "BACKUP", 10)])
     add_process("p24-ret", "b24", "Retention", "SUNDAYS_AND_HOLIDAYS_OFF", ["e30"], 1, 80)
-    assignments.extend([Assignment("e34", "p24-ret", "BACKUP", 10), Assignment("e32", "p24-ret", "BACKUP", 10)])
+    assignments.extend([Assignment("e37", "p24-ret", "BACKUP", 10), Assignment("e38", "p24-ret", "BACKUP", 10)])
 
     # 1 brand with overlapping processes on a shared process needing min 2 + sale week override (b25 True North Gear)
     add_process("p25-cs", "b25", "Customer Support", "SUNDAYS_AND_HOLIDAYS_OFF", ["e21", "e22", "e23"], 2, 30)

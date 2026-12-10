@@ -10,7 +10,7 @@ from .compare import compare_plans
 from .generate import generate_roster
 from .regenerate import regenerate
 from .resolution import Candidate, apply_resolution, suggest_resolutions
-from .validate import EngineIndex
+from .validate import EngineIndex, effective_working_by_day
 from .types import Issue, config_from_dict, entry_from_dict
 from .validate import validate
 from .workflow import can_publish, notify, publish_blockers
@@ -53,6 +53,7 @@ def _candidate(data: dict[str, Any]) -> Candidate:
 
 def run(payload: dict[str, Any]) -> dict[str, Any]:
     op = str(payload.get("op") or "")
+    history = [entry_from_dict(row) for row in payload.get("history_entries", [])]
     if op == "demo":
         return demo_json()
     if op == "generate":
@@ -60,20 +61,17 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             config_from_dict(payload["config"]),
             preference_weight=float(payload.get("preference_weight", 1)),
             fairness_weight=float(payload.get("fairness_weight", 1)),
+            history_entries=history,
         ))
     if op == "coverage":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
-        idx = EngineIndex(config)
-        status_by_person_day = {(entry.employee_id, entry.date): entry.status for entry in entries}
+        idx = EngineIndex(config, history)
         coverage = []
-        for process in idx.active_processes:
-            assigned_ids = sorted({assignment.employee_id for assignment in idx.assignments_by_proc[process.id]})
-            for day in idx.dates:
-                working_ids = [
-                    employee_id for employee_id in assigned_ids
-                    if status_by_person_day.get((employee_id, day)) == "WORK"
-                ]
+        for day in idx.dates:
+            effective, _ = effective_working_by_day(entries, idx, day)
+            for process in idx.active_processes:
+                working_ids = sorted(effective[process.id])
                 coverage.append({
                     "process_id": process.id,
                     "date": day,
@@ -85,21 +83,21 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     if op == "validate":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
-        return {"issues": _plain(validate(entries, config))}
+        return {"issues": _plain(validate(entries, config, history_entries=history))}
     if op == "resolve":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
-        return {"candidates": _plain(suggest_resolutions(_issue(payload["issue"]), entries, config))}
+        return {"candidates": _plain(suggest_resolutions(_issue(payload["issue"]), entries, config, history_entries=history))}
     if op == "apply":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
-        return _plain(apply_resolution(_candidate(payload["candidate"]), _issue(payload["issue"]), entries, config))
+        return _plain(apply_resolution(_candidate(payload["candidate"]), _issue(payload["issue"]), entries, config, history_entries=history))
     if op == "regenerate":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
-        return _plain(regenerate(entries, config, employee_ids=payload.get("employee_ids"), dates=payload.get("dates")))
+        return _plain(regenerate(entries, config, employee_ids=payload.get("employee_ids"), dates=payload.get("dates"), history_entries=history))
     if op == "compare":
-        return _plain(compare_plans(config_from_dict(payload["config"])))
+        return _plain(compare_plans(config_from_dict(payload["config"]), history_entries=history))
     if op == "notify":
         return {"notices": notify(str(payload.get("event")), dict(payload.get("payload") or {}))}
     if op == "publish_gate":

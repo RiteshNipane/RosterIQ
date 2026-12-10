@@ -8,8 +8,8 @@ from .validate import validate
 
 
 def regenerate(roster: list[RosterEntry], config: EngineConfig, *, employee_ids: list[str] | None = None,
-               dates: list[str] | None = None) -> dict[str, object]:
-    proposed = generate_roster(config)["entries"]
+               dates: list[str] | None = None, history_entries: list[RosterEntry] | None = None) -> dict[str, object]:
+    proposed = generate_roster(config, history_entries=history_entries)["entries"]
     assert isinstance(proposed, list)
     current = {(entry.employee_id, entry.date): entry for entry in roster}
     generated = {(entry.employee_id, entry.date): entry for entry in proposed}
@@ -40,7 +40,8 @@ def regenerate(roster: list[RosterEntry], config: EngineConfig, *, employee_ids:
             removed.append({"employee_id": before.employee_id, "date": before.date, "before": asdict(before)})
         elif before and after and before != after:
             changed.append({"employee_id": after.employee_id, "date": after.date, "before": asdict(before), "after": asdict(after)})
-    before_errors = sum(issue.severity == "ERROR" for issue in validate(roster, config))
-    after_errors = sum(issue.severity == "ERROR" for issue in validate(entries, config))
+    before_errors = sum(issue.severity == "ERROR" for issue in validate(roster, config, history_entries=history_entries))
+    after_errors = sum(issue.severity == "ERROR" for issue in validate(entries, config, history_entries=history_entries))
     return {"entries": entries, "added": added, "changed": changed, "removed": removed,
-            "before_issue_count": before_errors, "after_issue_count": after_errors, "metrics": calculate_metrics(entries, config)}
+            "before_issue_count": before_errors, "after_issue_count": after_errors,
+            "metrics": calculate_metrics(entries, config, history_entries=history_entries)}

@@ -1,5 +1,7 @@
 # RosterIQ demo script (3–5 minutes)
 
+The recorded, captioned walkthrough is included at [`docs/demo.mp4`](./docs/demo.mp4).
+
 ## Before recording
 
 1. Run `npm install` if dependencies are not installed.
@@ -9,14 +11,14 @@
 
 ## Walkthrough
 
-1. **Problem and promise (0:00–0:20):** explain that 34 people cover 25 brands with different process calendars. Introduce RosterIQ: every generated roster is checked before it can be published.
+1. **Problem and promise (0:00–0:20):** explain that 38 people cover 25 brands with different process calendars. Introduce RosterIQ: every generated roster is checked before it can be published.
 2. **Setup (0:20–0:55):** open Team setup. Show an ALL_365 single-owner brand, the shared NDR process, a coverage rule, and the approved leaves. Mention the difference between an operating calendar and a person's weekly off.
 3. **Generate and inspect (0:55–1:35):** return to the roster workspace. Show coverage, fairness, preferences, company grid, and a brand/process filter. Open the Generate dialog and compare fairness-first and preference-first plans.
-4. **Create the conflict (1:35–2:15):** switch to Employee view for the demo single-owner employee and press What if? to apply the scripted leave on a required Sunday. Point out the `NO_COVERAGE` issue, its date, and the explanation.
+4. **Create the conflict (1:35–2:15):** switch to Employee view for the demo single-owner employee and press What if? to apply the scripted leave on a required Thursday. Point out the `NO_COVERAGE` issue, its date, and the explanation.
 5. **Resolve it (2:15–2:55):** show the ranked trained candidates and their reasons/comp-off cost. Apply a candidate and show validation updating the hard-error count.
 6. **Follow the notifications (2:55–3:15):** open Notifications. Show the coverage-gap notice and the affected employee/pod-lead before/after notice for a published roster change.
 7. **Approval and publish gate (3:15–4:05):** submit the clean roster for approval. Sign in with each Pod Lead demo account and approve its pod with a comment. Sign back in as Ops Manager and publish. To demonstrate the gate, inject a hard error via a cell edit and show the exact blocking issue.
 8. **Audit and export (4:05–4:35):** open Versions and audit, point out the snapshot and change log, return to the grid, and export `rosteriq-2027-01.csv`.
-9. **Trade-off close (4:35–4:50):** explain that scheduling is deterministic and independently validated, while the live workspace is stored as a single database snapshot. Some setup edit/delete flows, password reset, external email delivery, and multi-tenant isolation remain future work.
+9. **Trade-off close (4:35–4:50):** explain that scheduling is deterministic and independently validated, while the live workspace is stored as a single database snapshot. Password reset, external email delivery, and multi-tenant isolation remain future work.
 
 The demo's roster workspace and account credentials persist in PostgreSQL. Keep the Ops Manager demo password private because it can edit and publish the shared live roster.

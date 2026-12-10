@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: npm ci
+      - name: Run engine tests
+        run: npm test
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/rosteriq
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/rosteriq
+          AUTH_SECRET: ci-build-only-secret-not-used-for-deployment
+          AUTH_GOOGLE_ID: ci-build-only.apps.googleusercontent.com
+          AUTH_GOOGLE_SECRET: ci-build-only-secret
+          AUTH_ENABLED: "false"
+          AUTH_TRUST_HOST: "true"

@@ -4,7 +4,7 @@ from dataclasses import asdict
 from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from .compare import compare_plans
 from .demo import create_demo_data
 from .generate import generate_roster
@@ -19,6 +19,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http
 
 class ConfigRequest(BaseModel):
     config: dict[str, Any]
+    history_entries: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RosterRequest(ConfigRequest):
@@ -47,7 +48,8 @@ def demo() -> dict[str, object]:
 
 @app.post("/roster/generate")
 def generate(request: ConfigRequest) -> dict[str, object]:
-    result = generate_roster(config_from_dict(request.config))
+    history = [entry_from_dict(item) for item in request.history_entries]
+    result = generate_roster(config_from_dict(request.config), history_entries=history)
     return {"entries": [asdict(item) for item in result["entries"]],
             "unresolved_issues": [asdict(item) for item in result["unresolved_issues"]],
             "metrics": asdict(result["metrics"]), "trace": result["trace"]}
@@ -55,7 +57,8 @@ def generate(request: ConfigRequest) -> dict[str, object]:
 
 @app.post("/roster/validate")
 def validate_roster(request: RosterRequest) -> dict[str, object]:
-    issues = validate([entry_from_dict(item) for item in request.entries], config_from_dict(request.config))
+    history = [entry_from_dict(item) for item in request.history_entries]
+    issues = validate([entry_from_dict(item) for item in request.entries], config_from_dict(request.config), history_entries=history)
     return {"issues": [asdict(issue) for issue in issues]}
 
 
@@ -63,21 +66,24 @@ def validate_roster(request: RosterRequest) -> dict[str, object]:
 def resolve(request: ResolutionRequest) -> dict[str, object]:
     config = config_from_dict(request.config)
     entries = [entry_from_dict(item) for item in request.entries]
+    history = [entry_from_dict(item) for item in request.history_entries]
     issue: Issue = Issue(**request.issue)
     if request.candidate:
         from .resolution import Candidate
-        result = apply_resolution(Candidate(**request.candidate), issue, entries, config)
+        result = apply_resolution(Candidate(**request.candidate), issue, entries, config, history_entries=history)
         return {"entries": [asdict(item) for item in result["entries"]], "issues": [asdict(item) for item in result["issues"]]}
-    return {"candidates": [asdict(item) for item in suggest_resolutions(issue, entries, config)]}
+    return {"candidates": [asdict(item) for item in suggest_resolutions(issue, entries, config, history_entries=history)]}
 
 
 @app.post("/roster/regenerate")
 def regenerate_roster(request: RosterRequest) -> dict[str, object]:
     config = config_from_dict(request.config)
     entries = [entry_from_dict(item) for item in request.entries]
-    return regenerate(entries, config)
+    history = [entry_from_dict(item) for item in request.history_entries]
+    return regenerate(entries, config, history_entries=history)
 
 
 @app.post("/roster/compare")
 def compare(request: ConfigRequest) -> dict[str, object]:
-    return compare_plans(config_from_dict(request.config))
+    history = [entry_from_dict(item) for item in request.history_entries]
+    return compare_plans(config_from_dict(request.config), history_entries=history)

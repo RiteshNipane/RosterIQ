@@ -70,21 +70,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
             config = config_from_dict(payload["config"])
             entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+            history = [entry_from_dict(row) for row in payload.get("history_entries", [])]
             if self.path == "/roster/generate":
-                self._send(200, generate_roster(config))
+                self._send(200, generate_roster(config, history_entries=history))
             elif self.path == "/roster/validate":
-                self._send(200, {"issues": validate(entries, config)})
+                self._send(200, {"issues": validate(entries, config, history_entries=history)})
             elif self.path == "/roster/regenerate":
-                self._send(200, regenerate(entries, config, employee_ids=payload.get("employee_ids"), dates=payload.get("dates")))
+                self._send(200, regenerate(entries, config, employee_ids=payload.get("employee_ids"), dates=payload.get("dates"), history_entries=history))
             elif self.path == "/roster/compare":
-                self._send(200, compare_plans(config))
+                self._send(200, compare_plans(config, history_entries=history))
             elif self.path == "/roster/resolve":
                 issue = Issue(**payload["issue"])
                 if payload.get("candidate"):
-                    result = apply_resolution(Candidate(**payload["candidate"]), issue, entries, config)
+                    result = apply_resolution(Candidate(**payload["candidate"]), issue, entries, config, history_entries=history)
                     self._send(200, result)
                 else:
-                    self._send(200, {"candidates": suggest_resolutions(issue, entries, config)})
+                    self._send(200, {"candidates": suggest_resolutions(issue, entries, config, history_entries=history)})
             else:
                 self._send(404, {"error": "Route not found."})
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:

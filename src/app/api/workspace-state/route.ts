@@ -137,13 +137,19 @@ export async function PUT(request: Request) {
         await tx.employee.upsert({
           where: { id },
           create: { id, name: String(employee.name), email: email ?? `${id}@unlinked.rosteriq.local`, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek },
-          update: { name: String(employee.name), ...(email ? { email } : {}), podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek }
+          update: { name: String(employee.name), email: email ?? `${id}@unlinked.rosteriq.local`, podId: requestedPod, isPodLead: lead, active, maxConsecutiveDays, weeklyOffsPerWeek }
         });
       }
       for (const pod of pods) {
         if (typeof pod.id !== "string" || typeof pod.name !== "string") continue;
         const leadEmployeeId = typeof pod.lead_employee_id === "string" && employeeIds.has(pod.lead_employee_id) ? pod.lead_employee_id : null;
         await tx.pod.update({ where: { id: pod.id }, data: { leadEmployeeId } });
+      }
+      if (employeeIds.size) {
+        await tx.employee.deleteMany({ where: { id: { notIn: [...employeeIds] } } });
+      }
+      if (podIds.size) {
+        await tx.pod.deleteMany({ where: { id: { notIn: [...podIds] } } });
       }
       if (!current) {
         return tx.rosterWorkspaceState.create({ data: { workspaceId: "default", state: state as Prisma.InputJsonValue, revision: 1 } });

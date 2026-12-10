@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, timedelta
 from .types import EngineConfig, Metrics, RosterEntry
-from .validate import EngineIndex, validate
+from .validate import EngineIndex, effective_working_by_day, validate
 
 
 def _key(employee_id: str, day: str) -> tuple[str, str]:
@@ -59,24 +59,21 @@ def calculate_metrics(
     config: EngineConfig,
     *,
     index: EngineIndex | None = None,
+    history_entries: list[RosterEntry] | None = None,
 ) -> Metrics:
-    idx = index or EngineIndex(config)
+    idx = index or EngineIndex(config, history_entries)
     issues = validate(entries, config, index=idx)
     rows = {(entry.employee_id, entry.date): entry for entry in entries}
 
     required_count = met_count = 0
-    for process in idx.active_processes:
-        assignments = idx.assignments_by_proc[process.id]
-        for day in idx.dates:
+    for day in idx.dates:
+        working_by_process, _ = effective_working_by_day(entries, idx, day)
+        for process in idx.active_processes:
             minimum = idx.req_cache[(process.id, day)]
             if minimum <= 0:
                 continue
             required_count += 1
-            working = sum(
-                1
-                for assignment in assignments
-                if (entry := rows.get((assignment.employee_id, day))) and entry.status == "WORK"
-            )
+            working = len(working_by_process[process.id])
             met_count += int(working >= minimum)
 
     weekly_offs: dict[str, int] = {}
@@ -151,8 +148,9 @@ def _max_streak_if_off(
     employee_id: str,
     candidate_day: str,
     dates_horizon: list[str],
+    prior_streak: int = 0,
 ) -> int:
-    streak = best = 0
+    streak = best = prior_streak
     for check_day in dates_horizon:
         working = check_day != candidate_day and entries[(employee_id, check_day)].status == "WORK"
         streak = streak + 1 if working else 0
@@ -166,8 +164,9 @@ def _respects_consecutive(
     employee_id: str,
     max_consecutive: int,
     dates: list[str],
+    prior_streak: int = 0,
 ) -> bool:
-    streak = 0
+    streak = prior_streak
     for check_day in dates:
         if entries[(employee_id, check_day)].status == "WORK":
             streak += 1
@@ -183,8 +182,9 @@ def generate_roster(
     *,
     preference_weight: float = 1,
     fairness_weight: float = 1,
+    history_entries: list[RosterEntry] | None = None,
 ) -> dict[str, object]:
-    idx = EngineIndex(config)
+    idx = EngineIndex(config, history_entries)
     entries: dict[tuple[str, str], RosterEntry] = {}
     trace: list[str] = []
     active = sorted((employee for employee in config.employees if employee.active), key=lambda employee: employee.id)
@@ -203,15 +203,12 @@ def generate_roster(
                 status = "WORK"
             entries[_key(employee.id, day)] = RosterEntry(employee.id, day, status)  # type: ignore[arg-type]
 
-    # Precompute live working counts per (process_id, day)
+    # Precompute capped effective working counts per (process_id, day).
     proc_working: dict[tuple[str, str], int] = defaultdict(int)
-    for proc in idx.active_processes:
-        for day in idx.dates:
-            proc_working[(proc.id, day)] = sum(
-                1
-                for a in idx.assignments_by_proc[proc.id]
-                if entries[(a.employee_id, day)].status == "WORK"
-            )
+    for day in idx.dates:
+        working_by_process, _ = effective_working_by_day(list(entries.values()), idx, day)
+        for proc in idx.active_processes:
+            proc_working[(proc.id, day)] = len(working_by_process[proc.id])
 
     # Track live Sunday+holiday duty counts per employee
     emp_duties: dict[str, int] = {
@@ -239,6 +236,7 @@ def generate_roster(
     # Layer 2: Greedy weekly-off layer
     for employee in ordered_active:
         assignments = idx.assignments_by_emp[employee.id]
+        only_backup = bool(assignments) and all(assignment.role == "BACKUP" for assignment in assignments)
         preference = idx.prefs_by_emp.get(employee.id)
         emp_hols = idx.emp_holiday_days.get(employee.id, set())
         emp_reqs = idx.emp_required_days.get(employee.id, set())
@@ -253,6 +251,18 @@ def generate_roster(
             for day in dates_in_week:
                 if entries[_key(employee.id, day)].status != "WORK":
                     continue
+                current_entry = entries[_key(employee.id, day)]
+                baseline_gap_processes = {
+                    process.id for process in idx.active_processes
+                    if proc_working[(process.id, day)] < idx.req_cache[(process.id, day)]
+                }
+                entries[_key(employee.id, day)] = RosterEntry(employee.id, day, "WEEKLY_OFF")
+                trial_working, _ = effective_working_by_day(list(entries.values()), idx, day)
+                trial_gap_processes = {
+                    process.id for process in idx.active_processes
+                    if len(trial_working[process.id]) < idx.req_cache[(process.id, day)]
+                }
+                entries[_key(employee.id, day)] = current_entry
                 open_count = 0
                 score = 0.0
                 slack_sum = 0
@@ -289,8 +299,12 @@ def generate_roster(
                     peer_excess = emp_duties[employee.id] - max(1.0, live_target)
                     overload_bonus = max(0, emp_duties[employee.id] - 3) * (2.0 if min_slack >= 0 else 0.0)
                     score += (peer_excess * 4 + overload_bonus) * fairness_weight
+                if only_backup and weekday == 6 and any(idx.req_cache[(process.id, day)] > 0 for process in idx.active_processes):
+                    # Keep shared floaters available for Sunday demand; their off days are spread to weekdays.
+                    score -= 1_000_000
 
-                trial_max = _max_streak_if_off(entries, employee.id, day, dates_horizon)
+                prior_streak = idx.prior_work_streak(employee.id) if week_idx == 0 else 0
+                trial_max = _max_streak_if_off(entries, employee.id, day, dates_horizon, prior_streak)
                 if trial_max > employee.max_consecutive_days:
                     score -= 1000 * (trial_max - employee.max_consecutive_days)
                 # Slight tiebreaker to space weekly offs evenly instead of clustering 2-3 days apart
@@ -301,28 +315,37 @@ def generate_roster(
                         streak_before += 1
                     else:
                         break
+                if day_idx == 0:
+                    streak_before = idx.prior_work_streak(employee.id)
                 score += min(6, streak_before) * 0.4
+                score -= len(trial_gap_processes - baseline_gap_processes) * 10000
+                same_week_off_load = sum(
+                    1 for candidate in entries.values()
+                    if candidate.date == day and candidate.status == "WEEKLY_OFF"
+                )
+                score -= same_week_off_load * 10
                 candidates.append((score, day))
 
             candidates.sort(key=lambda item: (-item[0], item[1]))
-            wanted = max(0, min(len(dates_in_week), employee.weekly_offs_per_week))
-            if len(dates_in_week) < 7:
-                available_days = sum(
-                    1
-                    for day in dates_in_week
-                    if (employee.id, day) not in idx.approved_leaves
-                    and not (day in emp_hols and day not in emp_reqs)
-                )
-                wanted = min(wanted, available_days)
+            prior_offs = idx.prior_weekly_offs(employee.id, monday)
+            can_enforce_first_week = week_idx != 0 or idx.has_complete_first_week_history(employee.id, monday)
+            wanted = max(0, min(len(dates_in_week), employee.weekly_offs_per_week - prior_offs)) if can_enforce_first_week else 0
+            available_days = sum(
+                1
+                for day in dates_in_week
+                if (employee.id, day) not in idx.approved_leaves
+                and not (day in emp_hols and day not in emp_reqs)
+            )
+            wanted = min(wanted, available_days)
 
             placed = 0
             for score, day in candidates:
                 if placed >= wanted:
                     break
                 entries[_key(employee.id, day)] = RosterEntry(employee.id, day, "WEEKLY_OFF")
-                for a in assignments:
-                    if a.process_id in idx.processes and idx.processes[a.process_id].active:
-                        proc_working[(a.process_id, day)] -= 1
+                effective, _ = effective_working_by_day(list(entries.values()), idx, day)
+                for proc in idx.active_processes:
+                    proc_working[(proc.id, day)] = len(effective[proc.id])
                 if idx.weekdays[day] == 6 or day in emp_hols:
                     emp_duties[employee.id] = max(0, emp_duties[employee.id] - 1)
                 placed += 1
@@ -381,8 +404,8 @@ def generate_roster(
                             pa = idx.people[emp_a]
                             pb = idx.people[emp_b]
                             if (
-                                _respects_consecutive(entries, emp_a, pa.max_consecutive_days, idx.dates)
-                                and _respects_consecutive(entries, emp_b, pb.max_consecutive_days, idx.dates)
+                                _respects_consecutive(entries, emp_a, pa.max_consecutive_days, idx.dates, idx.prior_work_streak(emp_a))
+                                and _respects_consecutive(entries, emp_b, pb.max_consecutive_days, idx.dates, idx.prior_work_streak(emp_b))
                                 and _error_count() < baseline_errors
                             ):
                                 repairs += 1
@@ -424,7 +447,7 @@ def generate_roster(
                     for alternative in alternatives:
                         entries[off_key] = RosterEntry(assignment.employee_id, gap_day, "WORK", False, "RESOLUTION")
                         entries[(assignment.employee_id, alternative.date)] = RosterEntry(assignment.employee_id, alternative.date, "WEEKLY_OFF", False, "RESOLUTION")
-                        if _respects_consecutive(entries, assignment.employee_id, emp_obj.max_consecutive_days, idx.dates):
+                        if _respects_consecutive(entries, assignment.employee_id, emp_obj.max_consecutive_days, idx.dates, idx.prior_work_streak(assignment.employee_id)):
                             trial_err = _error_count()
                             if trial_err < best_err:
                                 best_err = trial_err
@@ -493,7 +516,7 @@ def generate_roster(
                             old_off = entries[(high_emp.id, d_off)]
                             entries[(high_emp.id, d_duty)] = RosterEntry(high_emp.id, d_duty, "WEEKLY_OFF", False, old_duty.source)
                             entries[(high_emp.id, d_off)] = RosterEntry(high_emp.id, d_off, "WORK", False, old_off.source)
-                            if _respects_consecutive(entries, high_emp.id, high_emp.max_consecutive_days, idx.dates):
+                            if _respects_consecutive(entries, high_emp.id, high_emp.max_consecutive_days, idx.dates, idx.prior_work_streak(high_emp.id)):
                                 new_err = _error_count()
                                 new_spread, new_var, new_counts = _pod_duty_stats(entries, config, idx)
                                 if new_err <= current_errors and (new_spread < current_spread or (new_spread == current_spread and new_var < current_var)):

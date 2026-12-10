@@ -4,7 +4,6 @@ import authConfig from "../auth.config";
 
 const { auth } = NextAuth(authConfig);
 
-const canonicalHost = "roster-iq-ten.vercel.app";
 const staleAuthCookies = [
   "__Secure-authjs.pkce.code_verifier",
   "authjs.pkce.code_verifier",
@@ -15,14 +14,6 @@ const staleAuthCookies = [
 ];
 
 export default auth((request) => {
-  const hostname = request.nextUrl.hostname.toLowerCase();
-  if (process.env.NODE_ENV === "production" && hostname.endsWith(".vercel.app") && hostname !== canonicalHost) {
-    const canonicalUrl = request.nextUrl.clone();
-    canonicalUrl.protocol = "https:";
-    canonicalUrl.hostname = canonicalHost;
-    return NextResponse.redirect(canonicalUrl, 308);
-  }
-
   const isApiRequest = request.nextUrl.pathname.startsWith("/api/");
   const authRequired = process.env.VERCEL_ENV === "production" || process.env.AUTH_ENABLED !== "false" || process.env.NODE_ENV === "production";
   const hasAuthSessionCookie = request.cookies.getAll().some(({ name }) => /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/.test(name));

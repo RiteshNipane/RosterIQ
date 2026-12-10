@@ -54,6 +54,7 @@ export function Workspace() {
 
   const config = roster.config!;
   const canManageRoster = roster.role === "OPS_MANAGER";
+  const demoGapIsCurrentMonth = roster.demoGap?.date.startsWith(`${config.month}-`) ?? false;
   const dates = useMemo(() => [...new Set(roster.entries.map((entry) => entry.date))].sort(), [roster.entries]);
   const entryMap = useMemo(() => new Map(roster.entries.map((entry) => [`${entry.employee_id}|${entry.date}`, entry])), [roster.entries]);
   const brandName = new Map(roster.brands.map((brand) => [brand.id, brand.name]));
@@ -214,9 +215,9 @@ export function Workspace() {
             <h3 className="font-semibold">{focusEmployee.name}</h3>
             <p className="text-slate-500">Weekly offs {roster.metrics?.weekly_off_counts[focusEmployee.id] ?? 0} · Sundays worked {roster.metrics?.sunday_duty_counts[focusEmployee.id] ?? 0} · Holiday duty {roster.metrics?.holiday_duty_counts[focusEmployee.id] ?? 0}</p>
           </div>
-          {canManageRoster && <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap?.employee_name} leave on {roster.demoGap?.date}</button>}
+          {canManageRoster && demoGapIsCurrentMonth && roster.demoGap && <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap.employee_name} leave on {roster.demoGap.date}</button>}
         </div>
-        <p className="mt-2 text-slate-600">{roster.demoGap?.note}</p>
+        <p className="mt-2 text-slate-600">{demoGapIsCurrentMonth ? roster.demoGap?.note : `The seeded absence scenario is in ${roster.demoGap?.date.slice(0, 7)}. Switch to that month to replay it.`}</p>
       </section>}
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4">

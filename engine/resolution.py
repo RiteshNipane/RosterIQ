@@ -16,12 +16,18 @@ class Candidate:
     action: str
 
 
-def suggest_resolutions(issue: Issue, roster: list[RosterEntry], config: EngineConfig) -> list[Candidate]:
+def suggest_resolutions(
+    issue: Issue,
+    roster: list[RosterEntry],
+    config: EngineConfig,
+    *,
+    history_entries: list[RosterEntry] | None = None,
+) -> list[Candidate]:
     if not issue.process_id:
         return []
-    idx = EngineIndex(config)
+    idx = EngineIndex(config, history_entries)
     target_process = idx.processes.get(issue.process_id)
-    entry_map = {(entry.employee_id, entry.date): entry.status for entry in roster}
+    entry_map = {(entry.employee_id, entry.date): entry.status for entry in [*(history_entries or []), *roster]}
 
     relevant_pods: set[str] = set()
     if issue.employee_id and issue.employee_id in idx.people and idx.people[issue.employee_id].pod_id:
@@ -84,7 +90,7 @@ def suggest_resolutions(issue: Issue, roster: list[RosterEntry], config: EngineC
 
         week_workload = sum(
             1
-            for entry in roster
+            for entry in [*(history_entries or []), *roster]
             if entry.employee_id == employee.id and entry.status == "WORK" and monday <= entry.date < week_end
         )
         score -= week_workload
@@ -136,11 +142,13 @@ def apply_resolution(
     issue: Issue,
     roster: list[RosterEntry],
     config: EngineConfig,
+    *,
+    history_entries: list[RosterEntry] | None = None,
 ) -> dict[str, object]:
-    idx = EngineIndex(config)
+    idx = EngineIndex(config, history_entries)
     target = next((entry for entry in roster if entry.employee_id == candidate.employee_id and entry.date == issue.date), None)
     if target and (target.locked or target.status in {"LEAVE", "COMPOFF"}):
-        return {"entries": roster, "issues": validate(roster, config, index=idx)}
+        return {"entries": roster, "issues": validate(roster, config, index=idx, history_entries=history_entries)}
 
     if target is None:
         result = [*roster, RosterEntry(candidate.employee_id, issue.date, "WORK", False, "RESOLUTION")]
@@ -163,7 +171,7 @@ def apply_resolution(
             and entry.status == "WORK"
             and not entry.locked
         ]
-        before_errors = sum(err.severity == "ERROR" for err in validate(roster, config, index=idx))
+        before_errors = sum(err.severity == "ERROR" for err in validate(roster, config, index=idx, history_entries=history_entries))
         best_trial: list[RosterEntry] | None = None
         best_errors = before_errors
         for alternative in sorted(alternatives, key=lambda item: (abs((date.fromisoformat(item.date) - day).days), item.date)):
@@ -173,7 +181,7 @@ def apply_resolution(
                 else entry
                 for entry in result
             ]
-            trial_errors = sum(err.severity == "ERROR" for err in validate(trial, config, index=idx))
+            trial_errors = sum(err.severity == "ERROR" for err in validate(trial, config, index=idx, history_entries=history_entries))
             if trial_errors <= best_errors:
                 best_errors = trial_errors
                 best_trial = trial
@@ -183,4 +191,4 @@ def apply_resolution(
             result = best_trial
 
     result = sorted(result, key=lambda entry: (entry.date, entry.employee_id))
-    return {"entries": result, "issues": validate(result, config, index=idx)}
+    return {"entries": result, "issues": validate(result, config, index=idx, history_entries=history_entries)}

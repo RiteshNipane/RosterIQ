@@ -82,8 +82,12 @@ function stamp(): string {
   return new Date().toISOString();
 }
 
-function hasLegacyDemoPreferenceConflicts(snapshot: WorkspaceSnapshot): boolean {
-  if (snapshot.month !== "2027-01" || snapshot.config.employees.length !== 34 || snapshot.brands.length !== 25 || snapshot.config.processes.length !== 51 || snapshot.config.preferences.length !== 10) return false;
+function hasLegacyDemoSeedShape(snapshot: WorkspaceSnapshot): boolean {
+  if (snapshot.month !== "2027-01" || snapshot.config.month !== "2027-01"
+    || snapshot.config.employees.length !== 34 || snapshot.brands.length !== 25
+    || snapshot.config.processes.length !== 51 || snapshot.config.preferences.length !== 10) return false;
+  const employeeIds = new Set(snapshot.config.employees.map((employee) => employee.id));
+  if (!Array.from({ length: 34 }, (_, index) => `e${String(index + 1).padStart(2, "0")}`).every((id) => employeeIds.has(id))) return false;
   return snapshot.config.preferences.every((preference, index) => {
     const suffix = String(index + 1).padStart(2, "0");
     const preferredOff = index % 2 === 0 ? 0 : 6;
@@ -91,13 +95,31 @@ function hasLegacyDemoPreferenceConflicts(snapshot: WorkspaceSnapshot): boolean 
     return preference.employee_id === `e${suffix}`
       && preference.preferred_off_weekdays.length === 1
       && preference.preferred_off_weekdays[0] === preferredOff
-      && preference.avoid_weekdays.length === 1
-      && preference.avoid_weekdays[0] === avoid;
+      && (preference.avoid_weekdays.length === 0
+        || (preference.avoid_weekdays.length === 1 && preference.avoid_weekdays[0] === avoid));
   });
+}
+
+function hasLegacyDemoPreferenceConflicts(snapshot: WorkspaceSnapshot): boolean {
+  return hasLegacyDemoSeedShape(snapshot) && snapshot.config.preferences.some((preference) => preference.avoid_weekdays.length > 0);
+}
+
+function hasLegacyFourFloaterDemo(snapshot: WorkspaceSnapshot): boolean {
+  if (!hasLegacyDemoSeedShape(snapshot)) return false;
+  const oldFloaterIds = new Set(["e31", "e32", "e33", "e34"]);
+  const hasOldBackupAssignments = snapshot.config.assignments.some((assignment) => oldFloaterIds.has(assignment.employee_id) && assignment.role === "BACKUP");
+  const hasNewFloaters = snapshot.config.employees.some((employee) => ["e35", "e36", "e37", "e38"].includes(employee.id));
+  return hasOldBackupAssignments && !hasNewFloaters;
 }
 
 function newId(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+function previousMonthOf(month: string): string {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const previous = new Date(Date.UTC(year, monthNumber - 2, 1));
+  return `${previous.getUTCFullYear()}-${String(previous.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 export function RosterProvider({ children }: { children: React.ReactNode }) {
@@ -193,18 +215,39 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
       if (snapshot) {
         let migratedDemoPreferences = false;
-        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER" && hasLegacyDemoPreferenceConflicts(snapshot)) {
+        let migratedLegacyFloaters = false;
+        const legacyDemoPreferences = hasLegacyDemoPreferenceConflicts(snapshot);
+        const legacyFourFloaters = hasLegacyFourFloaterDemo(snapshot);
+        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER" && (legacyDemoPreferences || legacyFourFloaters)) {
           const previous = snapshot;
-          const nextConfig: EngineConfig = {
+          let nextConfig: EngineConfig = {
             ...previous.config,
-            preferences: previous.config.preferences.map((preference) => ({ ...preference, avoid_weekdays: [] }))
+            preferences: legacyDemoPreferences
+              ? previous.config.preferences.map((preference) => ({ ...preference, avoid_weekdays: [] }))
+              : previous.config.preferences
           };
           try {
-            const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({ op: "generate", config: nextConfig });
+            const canonical = await callEngine<DemoPayload>({ op: "demo" });
+            if (legacyFourFloaters) {
+              const oldFloaterIds = new Set(["e31", "e32", "e33", "e34"]);
+              const newFloaterIds = new Set(canonical.config.employees.slice(34).map((employee) => employee.id));
+              const preservedAssignments = nextConfig.assignments.filter((assignment) => !(oldFloaterIds.has(assignment.employee_id) && assignment.role === "BACKUP"));
+              const balancedFloaterAssignments = canonical.config.assignments.filter((assignment) => assignment.role === "BACKUP" && newFloaterIds.has(assignment.employee_id));
+              nextConfig = {
+                ...nextConfig,
+                employees: [...nextConfig.employees, ...canonical.config.employees.slice(34)],
+                assignments: [...preservedAssignments, ...balancedFloaterAssignments]
+              };
+            }
+            const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
+              op: "generate", config: nextConfig,
+              history_entries: previous.versions.find((item) => item.month === previousMonthOf(nextConfig.month))?.entries ?? []
+            });
             const migratedAt = stamp();
             snapshot = {
               ...previous,
               config: nextConfig,
+              demo_gap: canonical.demo_gap,
               entries: generated.entries,
               issues: generated.unresolved_issues,
               metrics: generated.metrics,
@@ -223,12 +266,17 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
               }],
               decisions: previous.pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })),
               changelog: [{
-                id: newId(), actor: "Ops Manager", action: "demo-preference-migration",
-                detail: "Removed the demo fixture's conflicting extra avoid-day preferences and regenerated January 2027 as a draft.",
+                id: newId(), actor: "Ops Manager", action: "demo-seed-migration",
+                detail: [
+                  legacyFourFloaters ? "Added four trained floaters and balanced demo backup assignments to a maximum of two processes per floater per date." : "",
+                  legacyDemoPreferences ? "Removed the demo fixture's conflicting extra avoid-day preferences." : "",
+                  "Regenerated the roster as a draft; the previous roster is saved in Versions and audit."
+                ].filter(Boolean).join(" "),
                 at: migratedAt
               }, ...previous.changelog]
             };
             migratedDemoPreferences = true;
+            migratedLegacyFloaters = legacyFourFloaters;
           } catch {
             // Keep the saved roster available if the one-time draft regeneration is temporarily unavailable.
           }
@@ -254,7 +302,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         setEmployeeId(signedInEmployee);
         setPersistenceStatus("SAVED");
         setReady(true);
-        if (migratedDemoPreferences) setToast("Updated the demo preferences and regenerated January 2027. The previous draft is saved in Versions and audit.");
+        if (migratedLegacyFloaters) setToast("Added the four missing demo floaters and regenerated the draft. The previous roster is saved in Versions and audit.");
+        else if (migratedDemoPreferences) setToast("Updated the demo preferences and regenerated January 2027. The previous draft is saved in Versions and audit.");
         return;
       }
       if (session.enabled) {
@@ -317,8 +366,22 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [ready, authEnabled, role, brands, pods, config, entries, issues, metrics, trace, demoGap, version, status, versions, changelog, notices, decisions]);
 
+  function boundaryHistory(targetMonth: string): Entry[] {
+    if (!config) return [];
+    const previousMonth = previousMonthOf(targetMonth);
+    const source = config.month === previousMonth
+      ? entries
+      : [...versions].reverse().find((snapshot) => snapshot.month === previousMonth)?.entries ?? [];
+    const first = new Date(`${targetMonth}-01T00:00:00Z`);
+    const start = new Date(first.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return source.filter((entry) => entry.date >= start && entry.date < `${targetMonth}-01`);
+  }
+
   async function validateEntries(next: Entry[], nextConfig = config!) {
-    const result = await callEngine<{ issues: Issue[] }>({ op: "validate", config: nextConfig, entries: next });
+    const result = await callEngine<{ issues: Issue[] }>({
+      op: "validate", config: nextConfig, entries: next,
+      history_entries: boundaryHistory(nextConfig.month)
+    });
     return result.issues;
   }
 
@@ -330,6 +393,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
         op: "generate",
         config,
+        history_entries: boundaryHistory(config.month),
         preference_weight: weights?.preference ?? 1,
         fairness_weight: weights?.fairness ?? 1
       });
@@ -364,16 +428,12 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     try {
       const nextConfig = { ...config, month: nextMonth };
       const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
-        op: "generate", config: nextConfig, preference_weight: 1, fairness_weight: 1
+        op: "generate", config: nextConfig, history_entries: boundaryHistory(nextMonth), preference_weight: 1, fairness_weight: 1
       });
       if (metrics) {
         setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
       }
       setConfig(nextConfig);
-      if (demoGap) {
-        const gapDate = `${nextMonth}-15`;
-        setDemoGap({ ...demoGap, date: gapDate, note: `What-if: ${demoGap.employee_name} requests leave on ${gapDate}. Check whether trained backup assignments maintain required coverage.` });
-      }
       setEntries(result.entries);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
@@ -407,10 +467,6 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       setConfig(restoredConfig);
       if (snapshot.demo_gap) setDemoGap(snapshot.demo_gap);
-      else if (demoGap) {
-        const gapDate = `${restoredConfig.month}-15`;
-        setDemoGap({ ...demoGap, date: gapDate, note: `What-if: ${demoGap.employee_name} requests leave on ${gapDate}. Check whether trained backup assignments maintain required coverage.` });
-      }
       setEntries(snapshot.entries);
       setIssues(restoredIssues);
       setMetrics(restoredMetrics);
@@ -431,7 +487,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (!config) return;
     setBusy(true);
     try {
-      const result = await callEngine<PlanComparison>({ op: "compare", config });
+      const result = await callEngine<PlanComparison>({ op: "compare", config, history_entries: boundaryHistory(config.month) });
       setComparison(result);
       setToast(`Plan comparison winner: ${result.winner}.`);
     } catch (reason) {
@@ -552,6 +608,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   function updateConfig(recipe: (current: EngineConfig, currentBrands: Brand[]) => { config: EngineConfig; brands: Brand[] }, message: string) {
     if (!config) return;
     const next = recipe(config, brands);
+    const nextEmployeeIds = new Set(next.config.employees.map((employee) => employee.id));
+    if (nextEmployeeIds.size !== config.employees.length) {
+      setEntries((current) => current.filter((entry) => nextEmployeeIds.has(entry.employee_id)));
+    }
     setConfig(next.config);
     setBrands(next.brands);
     log("setup", message);
@@ -615,6 +675,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         op: "regenerate",
         config: nextConfig,
         entries,
+        history_entries: boundaryHistory(nextConfig.month),
         employee_ids: [leave.employee_id],
         dates: [leave.date_from]
       });
