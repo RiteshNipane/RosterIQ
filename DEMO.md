@@ -1,6 +1,6 @@
 # RosterIQ demo script (3–5 minutes)
 
-The recorded, captioned walkthrough is included at [`docs/demo.mp4`](./docs/demo.mp4).
+The narrated walkthrough with a three-second intro is available as a [direct MP4 download (3:43)](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1). The captions remain on screen while an English voiceover reads them aloud.
 
 ## Before recording
 

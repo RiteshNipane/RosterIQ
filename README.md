@@ -2,9 +2,9 @@
 
 **Rosters that prove their own coverage.**
 
-[![Watch the RosterIQ demo (3:31)](docs/demo-preview.gif)](docs/demo.mp4)
+[![Watch the narrated RosterIQ demo (3:43)](docs/demo-preview.gif)](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1)
 
-[▶ Watch the full captioned demo (3:31)](docs/demo.mp4)
+[▶ Download the narrated demo (MP4, 3:43)](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1)
 
 RosterIQ is a roster planning prototype for teams that cover multiple brands and operating processes. Its deterministic scheduling engine is written in Python; the Next.js app is a thin browser UI and the Prisma schema describes the PostgreSQL persistence model.
 
@@ -80,7 +80,7 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 | Select a month, and show brand/process coverage by date | Met | Ops Managers can select a month. Generation and validation consume the prior month's last six roster days to continue work streaks and weekly-off counts. Brand/process views show each date's working/required staff count, including closed dates. |
 | DRAFT → pod review → Ops Manager publish, with audit and in-app notices | Partial | Role-checked pod reviews, manager publish gate, database-backed workspace snapshot, and in-app notices are implemented. Workspace/version history is in a single snapshot; external email delivery and a fully normalized event log are not configured. |
 | Authentication and hosted database | Met | Google OAuth plus password sign-in for roster employees; production workspace snapshot is stored in PostgreSQL. Demo `.local` names cannot receive reset emails. |
-| Submission requirements: public app, repository, approach note, README answers, demo video, LinkedIn | Partial | The app, GitHub repository, approach note, README diagrams, all eight "Tell Us How You Think" answers, and the [captioned demo recording](./docs/demo.mp4) are present. The profile URL is [linkedin.com/in/ritesh-nipane-302bbb246](https://www.linkedin.com/in/ritesh-nipane-302bbb246/); logged-out access currently redirects to LinkedIn's sign-up wall, so public visibility needs to be enabled or confirmed by the owner. |
+| Submission requirements: public app, repository, approach note, README answers, demo video, LinkedIn | Partial | The app, GitHub repository, approach note, README diagrams, all eight "Tell Us How You Think" answers, and the [narrated demo recording](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1) are present. The profile URL is [linkedin.com/in/ritesh-nipane-302bbb246](https://www.linkedin.com/in/ritesh-nipane-302bbb246/); logged-out access currently redirects to LinkedIn's sign-up wall, so public visibility needs to be enabled or confirmed by the owner. |
 
 The Python engine is served by a Vercel Python function in this deployment. The separate `engine/server.py` is for local or standalone hosting; it is not a required production service.
 
