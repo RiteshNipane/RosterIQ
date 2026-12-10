@@ -16,7 +16,7 @@ RosterIQ is a roster planning prototype for teams that cover multiple brands and
 
 To run the standalone Python API instead, start it in another terminal with `npm run dev:engine`; the browser bridge used in development does not require that long-running server.
 
-`.env.example` is a template only. Copy it to `.env`, then set `DATABASE_URL` to the PostgreSQL runtime URL and `DIRECT_URL` to the provider's direct connection URL. If the provider gives one URL, use it for both. Keep real credentials in ignored `.env` or the host's encrypted environment settings.
+`.env.example` is a template only. Copy it to `.env`, then set `DATABASE_URL` to the PostgreSQL runtime URL and `DIRECT_URL` to the provider's direct connection URL. If the provider gives one URL, use it for both. Supabase's `NEXT_PUBLIC_SUPABASE_URL` and publishable key are optional client settings and do not replace those Prisma PostgreSQL URLs. Keep real credentials in ignored `.env` or the host's encrypted environment settings.
 
 For PostgreSQL persistence, run `npm run db:deploy`, `npm run db:generate`, then `npm run db:seed`. The seed creates the demo workspace only when one does not already exist, so rerunning it will not overwrite live roster data. The app stores the workspace snapshot through Prisma; `/api/workspace-state` is writable only by an ops manager when authentication is enabled. Pod lead reviews are saved through a separate endpoint that checks the reviewer's linked employee and pod.
 
