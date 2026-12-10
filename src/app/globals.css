@@ -2,11 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
+:root { color-scheme: dark; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #f4f5f1; color: #172421; font-family: Arial, Helvetica, sans-serif; }
+body { margin: 0; background: #101714; color: #e7efea; font-family: Arial, Helvetica, sans-serif; }
 button, input, select, textarea { font: inherit; }
 .roster-scroll { overflow: auto; max-height: calc(100vh - 280px); }
-.roster-scroll th { position: sticky; top: 0; z-index: 2; background: #fff; }
-.roster-scroll .sticky-col { position: sticky; left: 0; z-index: 3; background: #fff; }
+.roster-scroll th { position: sticky; top: 0; z-index: 2; background: #1a2520; }
+.roster-scroll .sticky-col { position: sticky; left: 0; z-index: 3; background: #1a2520; }
 .roster-scroll thead .sticky-col { z-index: 4; }
+
+/* Dark palette overrides for the prototype's existing utility classes. */
+.bg-white { background-color: #1a2520 !important; }
+.bg-emerald-50 { background-color: #1c3529 !important; }
+.bg-emerald-50\/40, [class~="bg-emerald-50/40"] { background-color: rgb(28 53 41 / 55%) !important; }
+.bg-emerald-100 { background-color: #244b37 !important; }
+.bg-slate-100 { background-color: #293430 !important; }
+.bg-amber-50 { background-color: #3a301b !important; }
+.bg-amber-100 { background-color: #4a3a1d !important; }
+.bg-rose-50 { background-color: #3a2428 !important; }
+.bg-rose-100 { background-color: #4a292e !important; }
+.bg-violet-50 { background-color: #322943 !important; }
+.text-slate-400 { color: #91a099 !important; }
+.text-slate-500 { color: #aab7b0 !important; }
+.text-slate-600 { color: #c0cbc5 !important; }
+.text-slate-700 { color: #d2dbd6 !important; }
+.text-emerald-900, .text-emerald-800 { color: #a8e0bd !important; }
+.text-amber-950, .text-amber-900 { color: #f1d28f !important; }
+.text-rose-900, .text-rose-800 { color: #ffc1c7 !important; }
+.text-rose-700 { color: #ff9ea8 !important; }
+.text-violet-900 { color: #d8c6ff !important; }
+.border-emerald-950\/10, [class~="border-emerald-950/10"] { border-color: #35443c !important; }
+.border-rose-200 { border-color: #694047 !important; }
+.border-amber-200 { border-color: #6a552c !important; }
+.border-moss\/40, [class~="border-moss/40"] { border-color: #527b67 !important; }

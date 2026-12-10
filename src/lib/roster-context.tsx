@@ -125,6 +125,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   async function loadSession() {
     const response = await fetch("/api/session", { cache: "no-store" });
+    if (response.status === 401) {
+      window.location.replace("/login");
+      return { enabled: true, authenticated: false };
+    }
     if (!response.ok) throw new Error("Could not verify the current user session.");
     const data = await response.json() as { enabled: boolean; authenticated?: boolean; role?: AppRole; employeeId?: string | null };
     setAuthEnabled(data.enabled);

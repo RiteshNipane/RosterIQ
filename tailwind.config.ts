@@ -5,9 +5,9 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#172421",
-        moss: "#4f806b",
-        canvas: "#f4f5f1"
+        ink: "#e7efea",
+        moss: "#7fc4a3",
+        canvas: "#101714"
       }
     }
   },
