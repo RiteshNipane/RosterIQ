@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useRoster } from "@/lib/roster-context";
 import type { Leave } from "@/lib/types";
@@ -44,6 +44,13 @@ export default function SetupPage() {
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
+
+  useEffect(() => {
+    if (!roster.month) return;
+    setHolidayDate((current) => current.startsWith(`${roster.month}-`) ? current : `${roster.month}-20`);
+    setLeaveFrom((current) => current.startsWith(`${roster.month}-`) ? current : `${roster.month}-18`);
+    setLeaveTo((current) => current.startsWith(`${roster.month}-`) ? current : `${roster.month}-18`);
+  }, [roster.month]);
 
   if (!config) return null;
   function saveAssignment(event: FormEvent<HTMLFormElement>) {

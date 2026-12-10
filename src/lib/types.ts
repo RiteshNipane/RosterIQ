@@ -131,6 +131,7 @@ export type VersionSnapshot = {
   status: RosterStatus;
   month?: string;
   config?: EngineConfig;
+  demo_gap?: DemoGap;
   entries: Entry[];
   metrics: Metrics;
   savedAt: string;

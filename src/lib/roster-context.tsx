@@ -82,6 +82,20 @@ function stamp(): string {
   return new Date().toISOString();
 }
 
+function hasLegacyDemoPreferenceConflicts(snapshot: WorkspaceSnapshot): boolean {
+  if (snapshot.month !== "2027-01" || snapshot.config.employees.length !== 34 || snapshot.brands.length !== 25 || snapshot.config.processes.length !== 51 || snapshot.config.preferences.length !== 10) return false;
+  return snapshot.config.preferences.every((preference, index) => {
+    const suffix = String(index + 1).padStart(2, "0");
+    const preferredOff = index % 2 === 0 ? 0 : 6;
+    const avoid = index % 2 === 0 ? 1 : 5;
+    return preference.employee_id === `e${suffix}`
+      && preference.preferred_off_weekdays.length === 1
+      && preference.preferred_off_weekdays[0] === preferredOff
+      && preference.avoid_weekdays.length === 1
+      && preference.avoid_weekdays[0] === avoid;
+  });
+}
+
 function newId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -147,7 +161,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   function forkPublished(before: Entry[]) {
     if (status !== "PUBLISHED" || !metrics) return false;
-    setVersions((current) => [...current, { version, status, month: config?.month, config: config ?? undefined, entries: before, metrics, savedAt: stamp() }]);
+    setVersions((current) => [...current, { version, status, month: config?.month, config: config ?? undefined, demo_gap: demoGap ?? undefined, entries: before, metrics, savedAt: stamp() }]);
     setVersion((current) => current + 1);
     setStatus("DRAFT");
     setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
@@ -178,6 +192,47 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       if (cancelled) return;
       if (snapshot) {
+        let migratedDemoPreferences = false;
+        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER" && hasLegacyDemoPreferenceConflicts(snapshot)) {
+          const previous = snapshot;
+          const nextConfig: EngineConfig = {
+            ...previous.config,
+            preferences: previous.config.preferences.map((preference) => ({ ...preference, avoid_weekdays: [] }))
+          };
+          try {
+            const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({ op: "generate", config: nextConfig });
+            const migratedAt = stamp();
+            snapshot = {
+              ...previous,
+              config: nextConfig,
+              entries: generated.entries,
+              issues: generated.unresolved_issues,
+              metrics: generated.metrics,
+              trace: generated.trace,
+              version: previous.version + 1,
+              status: "DRAFT",
+              versions: [...previous.versions, {
+                version: previous.version,
+                status: previous.status,
+                month: previous.month,
+                config: previous.config,
+                demo_gap: previous.demo_gap,
+                entries: previous.entries,
+                metrics: previous.metrics,
+                savedAt: migratedAt
+              }],
+              decisions: previous.pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })),
+              changelog: [{
+                id: newId(), actor: "Ops Manager", action: "demo-preference-migration",
+                detail: "Removed the demo fixture's conflicting extra avoid-day preferences and regenerated January 2027 as a draft.",
+                at: migratedAt
+              }, ...previous.changelog]
+            };
+            migratedDemoPreferences = true;
+          } catch {
+            // Keep the saved roster available if the one-time draft regeneration is temporarily unavailable.
+          }
+        }
         setBrands(snapshot.brands);
         setPods(snapshot.pods);
         setConfig(snapshot.config);
@@ -199,6 +254,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         setEmployeeId(signedInEmployee);
         setPersistenceStatus("SAVED");
         setReady(true);
+        if (migratedDemoPreferences) setToast("Updated the demo preferences and regenerated January 2027. The previous draft is saved in Versions and audit.");
         return;
       }
       if (session.enabled) {
@@ -311,9 +367,13 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         op: "generate", config: nextConfig, preference_weight: 1, fairness_weight: 1
       });
       if (metrics) {
-        setVersions((current) => [...current, { version, status, month: config.month, config, entries, metrics, savedAt: stamp() }]);
+        setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
       }
       setConfig(nextConfig);
+      if (demoGap) {
+        const gapDate = `${nextMonth}-15`;
+        setDemoGap({ ...demoGap, date: gapDate, note: `What-if: ${demoGap.employee_name} requests leave on ${gapDate}. Check whether trained backup assignments maintain required coverage.` });
+      }
       setEntries(result.entries);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
@@ -343,9 +403,14 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         warning_count: restoredIssues.filter((issue) => issue.severity === "WARNING").length
       };
       if (metrics) {
-        setVersions((current) => [...current, { version, status, month: config.month, config, entries, metrics, savedAt: stamp() }]);
+        setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
       }
       setConfig(restoredConfig);
+      if (snapshot.demo_gap) setDemoGap(snapshot.demo_gap);
+      else if (demoGap) {
+        const gapDate = `${restoredConfig.month}-15`;
+        setDemoGap({ ...demoGap, date: gapDate, note: `What-if: ${demoGap.employee_name} requests leave on ${gapDate}. Check whether trained backup assignments maintain required coverage.` });
+      }
       setEntries(snapshot.entries);
       setIssues(restoredIssues);
       setMetrics(restoredMetrics);
@@ -636,7 +701,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setToast("Every pod lead must approve this version before it can be published.");
       return;
     }
-    setVersions((current) => [...current, { version, status: "PUBLISHED", month: config.month, config, entries, metrics, savedAt: stamp() }]);
+    setVersions((current) => [...current, { version, status: "PUBLISHED", month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
     setStatus("PUBLISHED");
     await pushNotices("published", { month: config.month, employees: config.employees, pods });
     log("publish", `Published version ${version}.`);
