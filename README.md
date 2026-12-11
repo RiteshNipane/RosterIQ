@@ -80,7 +80,7 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 | 30+ employees, 4 pods, 25 brands, 80% single-owner seed | Met | Demo seed contains 38 / 4 / 25; 20 of 25 brands have one primary owner. |
 | Separate operating calendars and employee work/off entries | Met | Process calendars and coverage rules are distinct from employee roster entry statuses. |
 | Explain conflicts and recommend trained backups | Met for implemented flows | Issues include code, date, explanation, and suggestions; applying a candidate revalidates. The greedy scheduler is not a global optimizer. |
-| Team setup, monthly grid, filters, chart, CSV/Excel-compatible export | Met | Ops Managers can create, edit, and remove employees, pods, brands, processes, assignments, coverage rules, and holidays. Removing a parent record cascades its dependent workspace assignments and rules. |
+| Team setup, monthly grid, filters, chart, CSV and XLSX export | Met | Exports include employee, pod, date, and status columns plus a separate issues section or worksheet. Ops Managers can create, edit, and remove employees, pods, brands, processes, assignments, coverage rules, and holidays. |
 | Select a month, and show brand/process coverage by date | Met | Ops Managers can select a month. Generation and validation consume the prior month's last six roster days to continue work streaks and weekly-off counts. Brand/process views show each date's working/required staff count, including closed dates. |
 | DRAFT → pod review → Ops Manager publish, with audit and in-app notices | Partial | Role-checked pod reviews, manager publish gate, database-backed workspace snapshot, and in-app notices are implemented. Workspace/version history is in a single snapshot; external email delivery and a fully normalized event log are not configured. |
 | Authentication and hosted database | Met | Google OAuth plus password sign-in for roster employees; production workspace snapshot is stored in PostgreSQL. Demo `.local` names cannot receive reset emails. |
@@ -107,7 +107,7 @@ The Python engine is served by a Vercel Python function in this deployment. The 
 - Ranked process backup suggestions, manual resolution, minimal-diff regeneration, and plan comparison APIs.
 - Deterministic demo fixture: 38 employees, four pods, 25 brands, process calendars, holidays, leaves, preferences, and a January 2027 draft.
 - Prisma schema for roster versions, approvals, change logs, notifications, and compliance snapshots.
-- Browser workspace with a month picker; Company, Pod, Brand, Process, and Employee filters; date-level process coverage counts; cell editing and locks; issue explanations and ranked cover choices; fairness panel; What if leave flow; approval pages; notification inbox; restorable month/version snapshots; full setup create/edit/remove flows; CSV and Excel-compatible export.
+- Browser workspace with a month picker; Company, Pod, Brand, Process, and Employee filters; date-level process coverage counts; cell editing and locks; issue explanations and ranked cover choices; fairness panel; What if leave flow; approval pages; notification inbox; restorable month/version snapshots; full setup create/edit/remove flows; CSV and `.xlsx` exports with separate roster and issue sections/sheets.
 
 ## Optional features implemented
 
@@ -115,6 +115,7 @@ The Python engine is served by a Vercel Python function in this deployment. The 
 - **Backup recommendations:** `engine/resolution.py` ranks trained people by process assignment, backup role, pod, weekly load, and consecutive work; the issue panel shows reasons and comp-off cost and applies the selection through revalidation.
 - **Approval workflow:** the demo state machine supports DRAFT → PENDING_APPROVAL → PUBLISHED, pod comments, manager publish, and the Python publish gate. Hard errors block submission and publish.
 - **Change notifications:** `engine/workflow.py` builds event notifications; published-change fan-out targets affected employees and their pod leads with before/after cells. Workspace notification state is persisted in PostgreSQL; review and leave events also create `Notification` rows. External email delivery is not configured.
+- **Demo controls:** with `DEMO_MODE=true`, Ops Managers can inject a reversible-by-resolution test coverage error and use the audited “Quick approve as pod lead” switch. The server rechecks both the deployment flag and Ops Manager role; each override writes `approved by Ops Manager (demo override)` to the audit log. Normal pod-lead approval remains the production path. Leave `DEMO_MODE=false` for normal use.
 
 By-products include preference-aware scheduling, approved-leave regeneration, minimal-diff regeneration, plan comparison, and CSV export.
 

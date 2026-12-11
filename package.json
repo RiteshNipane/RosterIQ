@@ -8,7 +8,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "python -m unittest discover -s engine/tests -v",
+    "test": "python -m unittest discover -s engine/tests -v && tsx --test src/lib/demo-approval.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

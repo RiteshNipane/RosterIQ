@@ -54,14 +54,14 @@ type ScenarioPreview = {
   resolutions: Array<{ issue: Issue; candidates: Candidate[] }>;
 };
 
-function download(filename: string, content: string, type: string) {
+function download(filename: string, content: BlobPart, type: string) {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function Workspace() {
@@ -88,6 +88,8 @@ export function Workspace() {
   const [scenarioKey, setScenarioKey] = useState<ScenarioKey | null>(null);
   const [scenarioLoading, setScenarioLoading] = useState(false);
   const [scenarioError, setScenarioError] = useState("");
+  const [gateDemoError, setGateDemoError] = useState("");
+  const [exportError, setExportError] = useState("");
 
   const config = roster.config!;
   const canManageRoster = roster.role === "OPS_MANAGER";
@@ -247,22 +249,61 @@ export function Workspace() {
     window.history.replaceState({}, "", `${url.pathname}${url.hash}`);
   }, [roster.ready, roster.issues, config, roster.entries, roster.demoGap?.employee_id, roster.employeeId, roster.historyEntries]);
 
-  function exportCsv() {
-    const lines = ["employee_id,employee_name,date,status,locked,source"];
-    for (const entry of roster.entries) {
-      const name = config.employees.find((employee) => employee.id === entry.employee_id)?.name ?? entry.employee_id;
-      lines.push([entry.employee_id, `"${name}"`, entry.date, entry.status, entry.locked, entry.source].join(","));
-    }
-    download(`rosteriq-${roster.month}.csv`, lines.join("\n"), "text/csv");
+  function getExportPayload() {
+    const allowedEmployees = config.employees.filter((employee) => roster.role === "OPS_MANAGER"
+      || (roster.role === "POD_LEAD" ? employee.pod_id === roster.podId : employee.id === roster.employeeId));
+    const allowedEmployeeIds = new Set(allowedEmployees.map((employee) => employee.id));
+    const allowedProcessIds = new Set(config.assignments.filter((assignment) => allowedEmployeeIds.has(assignment.employee_id)).map((assignment) => assignment.process_id));
+    const entries = roster.entries.filter((entry) => allowedEmployeeIds.has(entry.employee_id));
+    const issues = roster.issues.filter((issue) => roster.role === "OPS_MANAGER"
+      || (!!issue.employee_id && allowedEmployeeIds.has(issue.employee_id))
+      || (!!issue.process_id && allowedProcessIds.has(issue.process_id)));
+    return { config, entries, issues, pods: roster.pods, brands: roster.brands };
   }
 
-  function exportExcel() {
-    const rows = roster.entries.map((entry) => {
-      const name = config.employees.find((employee) => employee.id === entry.employee_id)?.name ?? entry.employee_id;
-      return `<Row><Cell><Data ss:Type="String">${entry.employee_id}</Data></Cell><Cell><Data ss:Type="String">${name}</Data></Cell><Cell><Data ss:Type="String">${entry.date}</Data></Cell><Cell><Data ss:Type="String">${entry.status}</Data></Cell></Row>`;
-    }).join("");
-    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Roster"><Table><Row><Cell><Data ss:Type="String">employee_id</Data></Cell><Cell><Data ss:Type="String">name</Data></Cell><Cell><Data ss:Type="String">date</Data></Cell><Cell><Data ss:Type="String">status</Data></Cell></Row>${rows}</Table></Worksheet></Workbook>`;
-    download(`rosteriq-${roster.month}.xls`, xml, "application/vnd.ms-excel");
+  async function exportCsv() {
+    setExportError("");
+    try {
+      const result = await callEngine<{ csv: string }>({ op: "export_csv", ...getExportPayload() });
+      download(`rosteriq-${roster.month}.csv`, result.csv, "text/csv;charset=utf-8");
+    } catch (reason) {
+      setExportError(reason instanceof Error ? reason.message : "CSV export failed.");
+    }
+  }
+
+  async function exportExcel() {
+    setExportError("");
+    try {
+      const result = await callEngine<{ xlsx_base64: string }>({ op: "export_xlsx", ...getExportPayload() });
+      const binary = window.atob(result.xlsx_base64);
+      const buffer = new ArrayBuffer(binary.length);
+      const bytes = new Uint8Array(buffer);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      download(`rosteriq-${roster.month}.xlsx`, buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    } catch (reason) {
+      setExportError(reason instanceof Error ? reason.message : "Excel export failed.");
+    }
+  }
+
+  async function injectDemoGateError() {
+    const target = coverageRows.find((cell) => cell.required_staff > 0
+      && cell.working_staff === cell.required_staff
+      && cell.working_employee_ids.some((employeeId) => {
+        const entry = entryMap.get(`${employeeId}|${cell.date}`);
+        return entry?.status === "WORK" && !entry.locked;
+      }));
+    if (!target) {
+      setGateDemoError("No process-day at minimum coverage is available to inject a demo test error.");
+      return;
+    }
+    const targetPeople = target.working_employee_ids.filter((id) => {
+      const entry = entryMap.get(`${id}|${target.date}`);
+      return entry?.status === "WORK" && !entry.locked;
+    });
+    const employeeId = targetPeople.find((id) => config.assignments.some((assignment) => assignment.employee_id === id && assignment.process_id === target.process_id && assignment.role === "PRIMARY")) ?? targetPeople[0];
+    if (!employeeId) return;
+    setGateDemoError("");
+    await roster.injectTestError(employeeId, target.date, target.process_id);
   }
 
   const brandProcesses = config.processes.filter((process) => !brandId || process.brand_id === brandId);
@@ -308,6 +349,7 @@ export function Workspace() {
           <button className="rounded-lg border border-emerald-950/10 bg-white px-4 py-2 text-sm" onClick={exportExcel}>Excel</button>
         </div>
       </div>
+      {exportError && <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{exportError}</p>}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -371,6 +413,14 @@ export function Workspace() {
           {roster.scenarioApplied && !roster.demoMode && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">DEMO_MODE is off, so Reset scenario is hidden. Enable DEMO_MODE in the deployment environment to use the Ops Manager demo reset.</p>}
         </div>}
         {roster.scenarioApplied && !scenarioPreview && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">An absence scenario is already applied. {roster.demoMode ? "Reset it to inspect another scenario." : "Reset is available when DEMO_MODE is enabled."}</p>}
+      </section>}
+
+      {canManageRoster && roster.demoMode && <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4" aria-labelledby="publish-gate-demo-title">
+        <h3 id="publish-gate-demo-title" className="font-semibold text-amber-950">Publish-gate demo · DEMO_MODE</h3>
+        <p className="mt-1 text-sm text-amber-950">Inject one visible coverage error on a process-day currently at its minimum. The Python validator will block submission and publishing until a resolution is applied and the roster is revalidated.</p>
+        <button className="mt-3 rounded-lg border border-amber-800 bg-white px-3 py-2 text-sm font-semibold text-amber-950 disabled:opacity-50" disabled={roster.busy || coverageLoading || roster.status !== "DRAFT"} onClick={() => void injectDemoGateError()}>Inject test error</button>
+        {roster.status !== "DRAFT" && <p className="mt-2 text-xs text-amber-900">Restore or create a draft to run the publish-gate demo.</p>}
+        {gateDemoError && <p className="mt-2 text-xs text-rose-800" role="alert">{gateDemoError}</p>}
       </section>}
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="preference-explanation-title">

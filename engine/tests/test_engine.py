@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
+import base64
+import csv
+import io
+import zipfile
+from dataclasses import asdict, replace
 from datetime import date
 from engine.calendar import is_required, required_staff
+from engine.bridge import run as run_engine
 from engine.compare import compare_plans
 from engine.demo import create_demo_data
+from engine.exports import export_roster_csv, export_roster_xlsx
 from engine.generate import _improve_preferred_weekly_offs, calculate_metrics, generate_roster
 from engine.regenerate import regenerate
 from engine.resolution import Candidate, apply_resolution, suggest_resolutions
@@ -322,6 +328,50 @@ class GenerationTests(unittest.TestCase):
 
 
 class DemoValidationTests(unittest.TestCase):
+    def test_roster_csv_contains_roster_and_issues_sections(self) -> None:
+        cfg, brands, pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        issue = Issue("UNDER_MIN_STAFF", "ERROR", "2027-01-04", "Coverage below minimum, needs review", "A required process is short", employee_id="e01", brand_id="b01", process_id="p01-cs")
+        text = export_roster_csv(cfg, entries, [issue], pods, brands)
+        rows = list(csv.reader(io.StringIO(text)))
+        self.assertEqual(rows[0], ["employee", "pod", "date", "status"])
+        self.assertIn(["Aarav Mehta", "Evergreen", "2027-01-01", "WORK"], rows)
+        issue_section = rows.index(["Issues"])
+        self.assertEqual(rows[issue_section + 1], ["code", "severity", "date", "message", "employee", "brand", "process"])
+        self.assertEqual(rows[issue_section + 2][:5], ["UNDER_MIN_STAFF", "ERROR", "2027-01-04", "Coverage below minimum, needs review", "Aarav Mehta"])
+
+    def test_roster_xlsx_is_valid_workbook_with_issue_sheet(self) -> None:
+        cfg, brands, pods = create_demo_data()
+        issue = Issue("UNDER_MIN_STAFF", "ERROR", "2027-01-04", "Coverage below minimum", "A required process is short", employee_id="e01", brand_id="b01", process_id="p01-cs")
+        data = export_roster_xlsx(cfg, generate_roster(cfg)["entries"], [issue], pods, brands)
+        with zipfile.ZipFile(io.BytesIO(data)) as workbook:
+            self.assertIsNone(workbook.testzip())
+            manifest = workbook.read("xl/workbook.xml").decode()
+            issue_sheet = workbook.read("xl/worksheets/sheet2.xml").decode()
+        self.assertIn('name="Roster"', manifest)
+        self.assertIn('name="Issues"', manifest)
+        self.assertIn("UNDER_MIN_STAFF", issue_sheet)
+
+    def test_engine_bridge_returns_downloadable_csv_and_xlsx(self) -> None:
+        cfg, brands, pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        issue = Issue("UNDER_MIN_STAFF", "ERROR", "2027-01-04", "Coverage below minimum", "A required process is short", employee_id="e01", brand_id="b01", process_id="p01-cs")
+        payload = {
+            "config": asdict(cfg),
+            "entries": [asdict(entry) for entry in entries],
+            "issues": [asdict(issue)],
+            "pods": pods,
+            "brands": brands,
+        }
+        csv_result = run_engine({"op": "export_csv", **payload})
+        xlsx_result = run_engine({"op": "export_xlsx", **payload})
+        self.assertIn("employee,pod,date,status", csv_result["csv"])
+        self.assertIn("UNDER_MIN_STAFF", csv_result["csv"])
+        workbook_bytes = base64.b64decode(xlsx_result["xlsx_base64"])
+        with zipfile.ZipFile(io.BytesIO(workbook_bytes)) as workbook:
+            self.assertIsNone(workbook.testzip())
+            self.assertIn("xl/worksheets/sheet2.xml", workbook.namelist())
+
     def test_seeded_month_repairs_to_zero_hard_errors(self) -> None:
         cfg, _brands, _pods = create_demo_data()
         result = generate_roster(cfg)

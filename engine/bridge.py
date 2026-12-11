@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import base64
 import sys
 from dataclasses import asdict, is_dataclass
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 from .cli import demo_json
 from .compare import compare_plans
 from .generate import calculate_metrics, generate_roster
+from .exports import export_roster_csv, export_roster_xlsx
 from .regenerate import regenerate
 from .resolution import Candidate, apply_resolution, suggest_resolutions
 from .scenarios import absence_impact, evaluate_brand_capacity, find_scenarios, preview_absence
@@ -121,6 +123,16 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         return _plain(compare_plans(config_from_dict(payload["config"]), history_entries=history))
     if op == "notify":
         return {"notices": notify(str(payload.get("event")), dict(payload.get("payload") or {}))}
+    if op in {"export_csv", "export_xlsx"}:
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        issues = [_issue(row) for row in payload.get("issues", [])]
+        pods = payload.get("pods", [])
+        brands = payload.get("brands", [])
+        if op == "export_csv":
+            return {"csv": export_roster_csv(config, entries, issues, pods, brands)}
+        workbook = export_roster_xlsx(config, entries, issues, pods, brands)
+        return {"xlsx_base64": base64.b64encode(workbook).decode("ascii")}
     if op == "publish_gate":
         issues = [_issue(row) for row in payload.get("issues", [])]
         blockers = publish_blockers(issues)

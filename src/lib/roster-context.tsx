@@ -48,6 +48,7 @@ type RosterApi = {
   usePlan: (which: "fairness_first" | "preference_first") => void;
   validateEntries: (next: Entry[], nextConfig?: EngineConfig) => Promise<Issue[]>;
   editCell: (employeeId: string, date: string, status: EntryStatus, locked?: boolean) => Promise<void>;
+  injectTestError: (employeeId: string, date: string, processId: string) => Promise<void>;
   loadCandidates: (issue: Issue) => Promise<Candidate[]>;
   applyCandidate: (issue: Issue, candidate: Candidate) => Promise<void>;
   applyAbsenceScenario: (employeeId: string, date: string) => Promise<void>;
@@ -59,6 +60,7 @@ type RosterApi = {
   requestLeave: (leave: Leave) => Promise<void>;
   submitForApproval: () => Promise<void>;
   reviewPod: (decision: "APPROVED" | "REJECTED", comment: string) => Promise<void>;
+  quickApprovePod: (podId: string) => Promise<void>;
   publish: () => Promise<void>;
   markAllRead: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
@@ -613,6 +615,44 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  async function injectTestError(targetEmployee: string, date: string, processId: string) {
+    if (role !== "OPS_MANAGER" || !demoMode) {
+      setToast("Test-error injection is only available to the Ops Manager when DEMO_MODE is enabled.");
+      return;
+    }
+    if (status !== "DRAFT") {
+      setToast("Inject the demo test error on a draft roster. Restore or create a draft first.");
+      return;
+    }
+    const existing = entries.find((entry) => entry.employee_id === targetEmployee && entry.date === date);
+    if (!config || !existing || existing.status !== "WORK" || existing.locked) {
+      setToast("The selected process-day no longer has an unlocked working employee to remove. Refresh coverage and try again.");
+      return;
+    }
+    const before = entries;
+    const after = before.map((entry) => entry.employee_id === targetEmployee && entry.date === date
+      ? { ...entry, status: "WEEKLY_OFF" as const, source: "MANUAL" as const }
+      : entry);
+    setBusy(true);
+    try {
+      const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after), measureRoster(after)]);
+      const blocker = nextIssues.find((issue) => issue.severity === "ERROR" && issue.date === date && issue.process_id === processId);
+      if (!blocker) {
+        setToast("That process-day stayed above its minimum. Choose another process-day at minimum coverage.");
+        return;
+      }
+      setEntries(after);
+      setIssues(nextIssues);
+      setMetrics(nextMetrics);
+      log("demo-injected-error", `${targetEmployee} changed to WEEKLY_OFF on ${date}; ${blocker.code} added for ${processId}.`);
+      setToast(`Demo error injected: ${blocker.code} on ${processId}, ${date}. The publish gate remains blocked until revalidated.`);
+    } catch (reason) {
+      setToast(reason instanceof Error ? reason.message : "Could not inject the demo test error.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function loadCandidates(issue: Issue) {
     if (!config) return [];
     const result = await callEngine<{ candidates: Candidate[] }>({ op: "resolve", config, entries, issue });
@@ -868,6 +908,52 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     setToast(`${pod.name} ${decision.toLowerCase()}.`);
   }
 
+  async function quickApprovePod(targetPodId: string) {
+    const audit = "approved by Ops Manager (demo override)";
+    if (role !== "OPS_MANAGER" || !demoMode) {
+      setToast("Quick approval is only available to the Ops Manager when DEMO_MODE is enabled.");
+      return;
+    }
+    if (status !== "PENDING_APPROVAL" || (metrics?.error_count ?? 1) > 0) {
+      setToast("Resolve hard errors and submit the roster for approval before using the demo override.");
+      return;
+    }
+    const pod = pods.find((item) => item.id === targetPodId);
+    const decision = decisions.find((item) => item.pod_id === targetPodId);
+    if (!pod || decision?.status !== "PENDING") {
+      setToast("That pod has no pending approval to override.");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (authEnabled) {
+        const response = await fetch("/api/workspace-state/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision: "APPROVED", comment: "", pod_id: targetPodId, demo_override: true })
+        });
+        if (!response.ok) {
+          setToast(response.status === 409 ? "This review is no longer pending. Refresh the workspace." : "The demo approval override could not be saved.");
+          return;
+        }
+        const saved = await response.json() as { notice?: Notice; revision?: number };
+        if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+        if (saved.notice) setNotices((current) => [saved.notice!, ...current]);
+      } else {
+        await pushNotices("pod_reviewed", { decision: "approved", pod_name: pod.name, version, comment: audit });
+        log("demo-approval-override", `${audit} for ${pod.name}.`);
+      }
+      setDecisions((current) => current.map((item) => item.pod_id === targetPodId
+        ? { ...item, status: "APPROVED", comment: audit }
+        : item));
+      setToast(`${pod.name} approved with the audited demo override.`);
+    } catch (reason) {
+      setToast(reason instanceof Error ? reason.message : "The demo approval override could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function publish() {
     if (!config || !metrics) return;
     const gate = await callEngine<{ allowed: boolean; blockers: Issue[] }>({ op: "publish_gate", issues });
@@ -916,8 +1002,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const value: RosterApi = {
     ready, busy, persistenceStatus, authEnabled, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, setMonth, restoreVersion, dismissToast: () => setToast(""),
-    generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup,
-    decideLeave, requestLeave, submitForApproval, reviewPod, publish, visibleNotices, actor,
+    generate, comparePlans, usePlan, validateEntries, editCell, injectTestError, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup,
+    decideLeave, requestLeave, submitForApproval, reviewPod, quickApprovePod, publish, visibleNotices, actor,
     markAllRead: () => setReadNoticeIds(visibleNotices.filter((notice) => !notice.read).map((notice) => notice.id)),
     markRead: (id: string) => setReadNoticeIds([id])
   };
