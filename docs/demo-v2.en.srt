@@ -1,0 +1,103 @@
+1
+00:00:00,000 --> 00:00:03,000
+RosterIQ.
+
+2
+00:00:03,000 --> 00:00:10,340
+A single missed shift can uncover a customer queue, and a spreadsheet rarely shows the full risk.
+
+3
+00:00:10,340 --> 00:00:19,740
+RosterIQ connects employees, pods, processes, operating calendars, and minimum staffing before managers approve the roster.
+
+4
+00:00:19,740 --> 00:00:32,320
+The seed includes 38 employees, four pods, 25 brands, and 51 processes. Each process has its own operating calendar and coverage minimum.
+
+5
+00:00:32,320 --> 00:00:44,530
+Aster Home support runs every day; other queues close on Sundays or holidays. Aurum Beauty has three role-specific employees and a higher Monday NDR minimum.
+
+6
+00:00:44,530 --> 00:00:55,230
+Generate January and review coverage, hard errors, fairness, and preference satisfaction together. The KPI row makes trade-offs visible.
+
+7
+00:00:55,230 --> 00:01:05,910
+Preference satisfaction is honoured preferred weekly offs divided by eligible preferred-off weeks. Coverage is mandatory; preferences are soft.
+
+8
+00:01:05,910 --> 00:01:16,690
+The heatmap distinguishes met, at-minimum, gap, and not-required process-days. The slack timeline highlights dates with no spare staffing.
+
+9
+00:01:16,690 --> 00:01:27,890
+The fairness view compares eligible Sunday and holiday duty inside each pod. Employees whose processes close on those days are listed separately.
+
+10
+00:01:27,890 --> 00:01:37,370
+On Sunday, January tenth, Aarav is the primary owner of Aster Home's 365-day customer support process.
+
+11
+00:01:37,370 --> 00:01:47,890
+The read-only preview checks coverage after the absence. Sana Qureshi is trained backup, leaving one working assignee for the one-person minimum.
+
+12
+00:01:47,890 --> 00:01:59,010
+Apply and revalidate changes the local demo roster only. The validator returns to zero hard errors, and the before-and-after change remains reviewable.
+
+13
+00:01:59,010 --> 00:02:08,400
+Aurum Beauty's Monday check starts with three employees in separate roles. Its NDR minimum rises to two on Mondays.
+
+14
+00:02:08,400 --> 00:02:16,400
+The selected absence leaves two working on NDR, so the remaining assigned staff can meet the requirement.
+
+15
+00:02:16,400 --> 00:02:25,440
+For Riya Sharma on January twentieth, the blast-radius table checks every assigned process, not only the first brand.
+
+16
+00:02:25,440 --> 00:02:36,480
+Aurum Beauty stays covered. True North Gear needs three during its sale week and has only two after the absence, so the validator flags the gap.
+
+17
+00:02:36,480 --> 00:02:47,110
+The ranked candidate list names trained staff with allocation headroom. This preview does not change the roster until a manager applies a choice.
+
+18
+00:02:47,110 --> 00:02:58,530
+The demo-only action creates exactly one hard coverage error on a process-day at minimum. Submission and publishing stay blocked with the specific issue listed.
+
+19
+00:02:58,530 --> 00:03:10,150
+The issue panel explains the trade-off and ranks available cover. The weekly-off swap assigns Rahul Arora, costs one comp-off, and clears the error.
+
+20
+00:03:10,150 --> 00:03:22,130
+The clean draft is submitted to pod leads. In demo mode, quick approvals are recorded as an Ops Manager override, never as a pod lead impersonation.
+
+21
+00:03:22,130 --> 00:03:30,130
+All four pods have approved. The final gate rechecks the Python validator before enabling Publish.
+
+22
+00:03:30,130 --> 00:03:38,730
+After publication, a cell edit forks version one into a new draft version two and resets the approvals for review.
+
+23
+00:03:38,730 --> 00:03:51,570
+The notification centre shows event types, unread state, and links to the related roster or issue. Published-cell notices target only changed employees and their pod leads.
+
+24
+00:03:51,570 --> 00:04:02,010
+CSV and Excel export controls are available in the workspace. The roster and issue records stay reviewable before a download.
+
+25
+00:04:02,010 --> 00:04:12,070
+The before-and-after view makes changed cells explicit. Tests verify that published edits notify the exact affected recipient set.
+
+26
+00:04:12,070 --> 00:04:22,610
+The engine is deterministic and greedy, not a global optimizer. Warnings remain visible, and people own the final publish decision.

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">RosterIQ v2 narrated demo</title>
+  <desc id="desc">A 4 minute 25 second walkthrough of roster coverage, absence scenarios, approvals, and insights.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#091510"/>
+      <stop offset="1" stop-color="#12271e"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#173529"/>
+      <stop offset="1" stop-color="#1b3b2d"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#background)"/>
+  <path d="M0 570H1280M0 640H1280M900 0V720M1020 0V720M1140 0V720" stroke="#1c382b" stroke-width="2" opacity=".7"/>
+  <rect x="70" y="62" width="1140" height="596" rx="32" fill="#10231b" stroke="#3b624f" stroke-width="2"/>
+  <circle cx="126" cy="123" r="12" fill="#71d6a6"/>
+  <text x="158" y="132" fill="#83deb3" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="5">ROSTERIQ</text>
+  <text x="112" y="296" fill="#f4faf6" font-family="Segoe UI, Arial, sans-serif" font-size="78" font-weight="700">Rosters that prove</text>
+  <text x="112" y="386" fill="#f4faf6" font-family="Segoe UI, Arial, sans-serif" font-size="78" font-weight="700">their own coverage.</text>
+  <text x="116" y="448" fill="#c4d7cc" font-family="Segoe UI, Arial, sans-serif" font-size="30">A narrated 4:25 walkthrough of RosterIQ v2</text>
+  <rect x="112" y="510" width="1056" height="92" rx="18" fill="url(#card)" stroke="#416750" stroke-width="2"/>
+  <text x="144" y="566" fill="#a5e7c2" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700">COVERAGE</text>
+  <text x="370" y="566" fill="#a5e7c2" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700">WHAT-IF CAPACITY</text>
+  <text x="700" y="566" fill="#a5e7c2" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700">APPROVALS</text>
+  <text x="928" y="566" fill="#f4faf6" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700">INSIGHTS</text>
+  <circle cx="1125" cy="334" r="53" fill="#1e4734" stroke="#70c796" stroke-width="3"/>
+  <path d="M1114 303L1157 334L1114 365Z" fill="#b7f3cf"/>
+</svg>

@@ -328,24 +328,33 @@ export function Workspace() {
   }
 
   async function injectDemoGateError() {
-    const target = coverageRows.find((cell) => cell.required_staff > 0
+    setGateDemoError("");
+    const candidateCells = coverageRows.filter((cell) => cell.required_staff > 0
       && cell.working_staff === cell.required_staff
       && cell.working_employee_ids.some((employeeId) => {
         const entry = entryMap.get(`${employeeId}|${cell.date}`);
         return entry?.status === "WORK" && !entry.locked;
-      }));
-    if (!target) {
-      setGateDemoError("No process-day at minimum coverage is available to inject a demo test error.");
+      }))
+      .sort((left, right) => left.working_employee_ids.length - right.working_employee_ids.length
+        || left.date.localeCompare(right.date) || left.process_id.localeCompare(right.process_id));
+    const candidates = candidateCells.flatMap((cell) => cell.working_employee_ids
+      .filter((employeeId) => {
+        const entry = entryMap.get(`${employeeId}|${cell.date}`);
+        return entry?.status === "WORK" && !entry.locked;
+      })
+      .sort((left, right) => {
+        const leftPrimary = config.assignments.some((assignment) => assignment.employee_id === left && assignment.process_id === cell.process_id && assignment.role === "PRIMARY");
+        const rightPrimary = config.assignments.some((assignment) => assignment.employee_id === right && assignment.process_id === cell.process_id && assignment.role === "PRIMARY");
+        return Number(rightPrimary) - Number(leftPrimary);
+      })
+      .map((employeeId) => ({ employeeId, date: cell.date, processId: cell.process_id })))
+      .slice(0, 80);
+    if (!candidates.length) {
+      setGateDemoError("No unlocked at-minimum process-day is available in this roster month.");
       return;
     }
-    const targetPeople = target.working_employee_ids.filter((id) => {
-      const entry = entryMap.get(`${id}|${target.date}`);
-      return entry?.status === "WORK" && !entry.locked;
-    });
-    const employeeId = targetPeople.find((id) => config.assignments.some((assignment) => assignment.employee_id === id && assignment.process_id === target.process_id && assignment.role === "PRIMARY")) ?? targetPeople[0];
-    if (!employeeId) return;
-    setGateDemoError("");
-    await roster.injectTestError(employeeId, target.date, target.process_id);
+    const injected = await roster.injectTestError(candidates);
+    if (!injected) setGateDemoError("No safe demo candidate produced a hard error; no roster entries were changed.");
   }
 
   const brandProcesses = config.processes.filter((process) => !brandId || process.brand_id === brandId);

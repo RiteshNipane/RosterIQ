@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { callEngine } from "./engine-client";
+import { findDemoGateError, type DemoGateCandidate } from "./demo-gate";
 import type {
   AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload, DemoScenarioBaseline,
   EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision, RosterCellDiff,
@@ -49,7 +50,7 @@ type RosterApi = {
   usePlan: (which: "fairness_first" | "preference_first") => void;
   validateEntries: (next: Entry[], nextConfig?: EngineConfig) => Promise<Issue[]>;
   editCell: (employeeId: string, date: string, status: EntryStatus, locked?: boolean) => Promise<void>;
-  injectTestError: (employeeId: string, date: string, processId: string) => Promise<void>;
+  injectTestError: (candidates: DemoGateCandidate[]) => Promise<boolean>;
   loadCandidates: (issue: Issue) => Promise<Candidate[]>;
   applyCandidate: (issue: Issue, candidate: Candidate) => Promise<void>;
   applyAbsenceScenario: (employeeId: string, date: string) => Promise<void>;
@@ -644,40 +645,36 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  async function injectTestError(targetEmployee: string, date: string, processId: string) {
+  async function injectTestError(candidates: DemoGateCandidate[]): Promise<boolean> {
     if (role !== "OPS_MANAGER" || !demoMode) {
       setToast("Test-error injection is only available to the Ops Manager when DEMO_MODE is enabled.");
-      return;
+      return false;
     }
     if (status !== "DRAFT") {
       setToast("Inject the demo test error on a draft roster. Restore or create a draft first.");
-      return;
+      return false;
     }
-    const existing = entries.find((entry) => entry.employee_id === targetEmployee && entry.date === date);
-    if (!config || !existing || existing.status !== "WORK" || existing.locked) {
-      setToast("The selected process-day no longer has an unlocked working employee to remove. Refresh coverage and try again.");
-      return;
-    }
-    const before = entries;
-    const after = before.map((entry) => entry.employee_id === targetEmployee && entry.date === date
-      ? { ...entry, status: "WEEKLY_OFF" as const, source: "MANUAL" as const }
-      : entry);
     setBusy(true);
     try {
-      const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after), measureRoster(after)]);
-      const blocker = nextIssues.find((issue) => issue.severity === "ERROR" && issue.date === date && issue.process_id === processId);
-      if (!blocker) {
-        setToast("That process-day stayed above its minimum. Choose another process-day at minimum coverage.");
-        return;
+      const before = entries;
+      const result = await findDemoGateError(before, candidates, validateEntries);
+      if (!result) {
+        setToast("No unlocked at-minimum process-day produced a hard coverage error. The roster was not changed.");
+        return false;
       }
-      setEntries(after);
-      setLastDiff(diffRosterEntries(before, after));
-      setIssues(nextIssues);
+      const nextMetrics = await measureRoster(result.entries);
+      const forked = hasCellChanges(before, result.entries) && forkPublished(before);
+      setEntries(result.entries);
+      setLastDiff(diffRosterEntries(before, result.entries));
+      setIssues(result.issues);
       setMetrics(nextMetrics);
-      log("demo-injected-error", `${targetEmployee} changed to WEEKLY_OFF on ${date}; ${blocker.code} added for ${processId}.`);
-      setToast(`Demo error injected: ${blocker.code} on ${processId}, ${date}. The publish gate remains blocked until revalidated.`);
+      if (forked) await pushNotices("published_changed", { before, after: result.entries, employees: config!.employees, pods });
+      log("demo-injected-error", `${result.candidate.employeeId} marked temporarily unavailable on ${result.candidate.date}; isolated ${result.blocker.code} added for ${result.candidate.processId}.`);
+      setToast(`Demo error injected: ${result.blocker.code} on ${result.candidate.processId}, ${result.candidate.date}. The publish gate remains blocked until revalidated.`);
+      return true;
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Could not inject the demo test error.");
+      return false;
     } finally {
       setBusy(false);
     }

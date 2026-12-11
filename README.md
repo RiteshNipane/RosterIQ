@@ -2,21 +2,32 @@
 
 **Rosters that prove their own coverage.**
 
-[![Watch the narrated RosterIQ demo (3:43)](docs/demo-preview.gif)](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1)
+[![RosterIQ v2 narrated demo · 4:22](docs/demo-poster.svg)](https://github.com/RiteshNipane/RosterIQ/blob/master/docs/demo-v2.mp4)
 
-[▶ Download the narrated demo (MP4, 3:43)](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1)
+[▶ Open the narrated v2 demo in GitHub](https://github.com/RiteshNipane/RosterIQ/blob/master/docs/demo-v2.mp4) · [Download the MP4](https://raw.githubusercontent.com/RiteshNipane/RosterIQ/master/docs/demo-v2.mp4) · [English captions (SRT)](docs/demo-v2.en.srt)
 
 RosterIQ is a roster planning prototype for teams that cover multiple brands and operating processes. Its deterministic scheduling engine is written in Python; the Next.js app is a thin browser UI and the Prisma schema describes the PostgreSQL persistence model.
 
 **Live URL:** [roster-iq-ten.vercel.app](https://roster-iq-ten.vercel.app/)
 
-## Quick start
+## Reviewer quickstart (3 minutes)
+
+1. Sign in at [/login](https://roster-iq-ten.vercel.app/login) with the Ops Manager demo account. The demo email is listed below; the project owner shares its password separately.
+2. Open **Roster workspace**. Review the coverage, hard-error, fairness, and preference KPIs, then expand **Why preferences are N%** to see the reasons behind missed preferred days.
+3. Select **Single-owner Sunday leave** and inspect the Sunday capacity preview. Use **Apply and revalidate** to apply the absence and check the validator result and affected notices.
+4. Compare **One of three on leave** with **Multi-brand employee absent**. The latter shows the complete brand/process blast radius and any trained cover candidates.
+5. Use **Inject test error** to see the publish gate block a draft. Resolve the error, submit for review, get all four pod approvals (or use the audited demo override when `DEMO_MODE=true`), then publish.
+6. Open Notifications and export the month as CSV.
+
+The 4:22 narrated walkthrough is linked above. It is a montage of genuine captures from the local demo interface with an added title card, matching captions, and English voiceover; it is not a continuous screen recording. Demo mode is clearly badged and the test error never writes to production unless the Ops Manager explicitly chooses a live roster action.
+
+## Local development quick start
 
 1. Install JavaScript dependencies: `npm install`.
 2. Check Python 3.12+ is available (`python --version`). The engine runtime uses the standard library.
 3. Run the UI: `npm run dev`. The Next API route starts the Python bridge for each engine request.
 4. Open `http://localhost:3000`. The demo roster is for January 2027.
-5. To run the engine tests: `npm test` or `python -m unittest discover -s engine/tests -v` (42 Python tests cover calendars, precedence, validation, generation, repairs, resolution, publishing, notifications, and the demo).
+5. To run the tests: `npm test` (57 Python engine tests and 6 TypeScript demo-control tests).
 
 To run the standalone Python API instead, start it in another terminal with `npm run dev:engine`; the browser bridge used in development does not require that long-running server.
 
@@ -76,7 +87,7 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 
 | Brief requirement | Review | Evidence and remaining gap |
 |---|---|---|
-| Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; 42 unit tests; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |
+| Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; 57 Python and 6 TypeScript tests; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |
 | 30+ employees, 4 pods, 25 brands, 80% single-owner seed | Met | Demo seed contains 38 / 4 / 25; 20 of 25 brands have one primary owner. |
 | Separate operating calendars and employee work/off entries | Met | Process calendars and coverage rules are distinct from employee roster entry statuses. |
 | Explain conflicts and recommend trained backups | Met for implemented flows | Issues include code, date, explanation, and suggestions; applying a candidate revalidates. The greedy scheduler is not a global optimizer. |
@@ -84,7 +95,7 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 | Select a month, and show brand/process coverage by date | Met | Ops Managers can select a month. Generation and validation consume the prior month's last six roster days to continue work streaks and weekly-off counts. Brand/process views show each date's working/required staff count, including closed dates. |
 | DRAFT → pod review → Ops Manager publish, with audit and in-app notices | Partial | Role-checked pod reviews, manager publish gate, database-backed workspace snapshot, and in-app notices are implemented. Workspace/version history is in a single snapshot; external email delivery and a fully normalized event log are not configured. |
 | Authentication and hosted database | Met | Google OAuth plus password sign-in for roster employees; production workspace snapshot is stored in PostgreSQL. Demo `.local` names cannot receive reset emails. |
-| Submission requirements: public app, repository, approach note, README answers, demo video, LinkedIn | Partial | The app, GitHub repository, approach note, README diagrams, all eight "Tell Us How You Think" answers, and the [narrated demo recording](https://github.com/RiteshNipane/RosterIQ/raw/refs/heads/master/docs/demo.mp4?download=1) are present. The profile URL is [linkedin.com/in/ritesh-nipane-302bbb246](https://www.linkedin.com/in/ritesh-nipane-302bbb246/); logged-out access currently redirects to LinkedIn's sign-up wall, so public visibility needs to be enabled or confirmed by the owner. |
+| Submission requirements: public app, repository, approach note, README answers, demo video, LinkedIn | Partial | The app, GitHub repository, approach note, README diagrams, all eight "Tell Us How You Think" answers, and the [narrated v2 demo](https://github.com/RiteshNipane/RosterIQ/blob/master/docs/demo-v2.mp4) are present. The profile URL is [linkedin.com/in/ritesh-nipane-302bbb246](https://www.linkedin.com/in/ritesh-nipane-302bbb246/); logged-out access currently redirects to LinkedIn's sign-up wall, so public visibility needs to be enabled or confirmed by the owner. |
 
 The Python engine is served by a Vercel Python function in this deployment. The separate `engine/server.py` is for local or standalone hosting; it is not a required production service.
 
@@ -119,11 +130,30 @@ The Python engine is served by a Vercel Python function in this deployment. The 
 
 By-products include preference-aware scheduling, approved-leave regeneration, minimal-diff regeneration, plan comparison, and CSV export.
 
+## What changed in v2
+
+- Preference satisfaction is now honoured preferred weekly offs divided by eligible preferred-off weeks. The UI shows employee-level outcomes and reasons; coverage remains mandatory and preferences remain soft.
+- Sunday and holiday fairness uses the same eligibility and duty-count rules in its score, warning, and per-pod chart. Low-slack warnings are explained as exactly-at-minimum days.
+- What-if previews now include a data-driven Sunday absence, a three-employee Monday capacity check, and a multi-brand absence blast radius. Previews do not mutate the roster; applying a change revalidates it.
+- Notifications identify the affected people, and the demo publish gate, audited pod-approval override, CSV, and Excel exports have explicit checks.
+- Insights adds a coverage heatmap, slack timeline, fairness dot plot, and before/after roster diff. The optional 3D coverage terrain was dropped to keep the required views reliable and accessible.
+
+## Seed changes
+
+The v2 demo data is intentionally different from the inherited baseline. Changes are listed here rather than silently tuned:
+
+- The employee seed grew from 34 to 38 by adding Nitin Desai (`e35`), Priya Kulkarni (`e36`), Aman Sethi (`e37`), and Rhea Kapoor (`e38`). The trained backup pool now spans `e31`–`e38`; backup process assignments were redistributed, capped at two processes per person per date, and a second Customer Support backup was removed from Aster Home while `e38` was added to the Customer Support process for brand 17.
+- Aurum Beauty (`b21`) was reshaped into separate Customer Support, Retention, and NDR primary owners (`e21`, `e22`, `e23`) with cross-trained backups; Monday NDR minimum is two. Orbit Outdoors (`b22`) has the same three-process shape with `e24`–`e26` and Monday NDR minimum two.
+- Juniper Foods (`b23`) and Studio Kasa (`b24`) now each have two distinct single-owner processes with cross-trained backups. True North Gear (`b25`) uses one shared Customer Support process with three assigned people, minimum two, and a minimum-three override for 20–26 January 2027.
+- Allocation percentages for those reworked processes were set to 40% for Aurum Beauty, 50% for Orbit Outdoors, 80% for Juniper Foods and Studio Kasa, and 30% for True North Gear. Backup allocation percentages remain separate from the primary share.
+- Four approved planned-leave dates moved: `e07` Jan 10 → Jan 29, `e21` Jan 3 → Jan 5, `e24` Jan 10 → Jan 12, and `e28` Jan 17 → Jan 19. Other seeded holidays and approved leave rows were retained.
+- The first ten employees keep their preferred off weekdays, but their conflicting avoid weekdays were removed. This makes avoid-weekday preferences independent from the preferred-off outcome metric.
+
 ## Tell Us How You Think
 
 **How did you model employees, brands, processes, pods, and their relationships?**
 
-The workspace JSON is the source of truth for `Brand`, `Process`, `Assignment`, `CoverageRule`, `Holiday`, and active roster entries. `Employee` and `Pod` records are synchronized to relational Prisma rows for identity and authorization. The Prisma schema also defines normalized roster-version and roster-entry tables, but the current runtime does not write active roster rows there. The trade-off is a simple atomic workspace save instead of normalized roster queries. Assignment percentages are checked as a total; there is no hourly shift model, so over-allocation is reported as an error.
+The workspace JSON is the source of truth for `Brand`, `Process`, `Assignment`, `CoverageRule`, `Holiday`, and active roster entries. `Employee` and `Pod` records are synchronized to relational Prisma rows for identity and authorization. The Prisma schema also defines normalized roster-version and roster-entry tables, but the current runtime does not write active roster rows there. The trade-off is a simple atomic workspace save instead of normalized roster queries. Assignment percentages are checked as a total; there is no hourly shift model, so over-allocation is reported as an error. “Incompatible shifts” are therefore interpreted as conflicting daily process assignments; the product does not model shift start/end times.
 
 **How does your system generate a roster and determine whether it satisfies the required constraints?**
 
@@ -135,11 +165,11 @@ The generator scores coverage slack for each assigned process before placing an 
 
 **What happens when an employee manages all processes for a brand but is unavailable on a required working day?**
 
-The validator emits one primary hard issue per process/date coverage gap: `NO_COVERAGE` when nobody is working and `UNDER_MIN_STAFF` when working staff is below the minimum. It does not duplicate the same gap as a separate leave-break error. The issue panel requests ranked candidates from `suggest_resolutions()` in `engine/resolution.py`, explains candidate fit and comp-off cost, then applies and revalidates the choice. The publish gate blocks hard errors; pod review checks the signed-in employee's assigned pod and writes the decision and an ops notification to PostgreSQL. A trade-off is that workspace state and version history are a JSON snapshot rather than normalized roster rows.
+The validator emits one primary hard issue per process/date coverage gap: `NO_COVERAGE` when nobody is working and `UNDER_MIN_STAFF` when working staff is below the minimum. It does not duplicate the same gap as a separate leave-break error. The brand capacity check compares required staff with working staff before and after an absence, identifies eligible assigned cover and comp-off cost, and explains `CAN_COVER`, `CAN_COVER_WITH_COST`, or `CANNOT_COVER`. The blast-radius view lists every affected process across brands. The issue panel requests ranked candidates from `suggest_resolutions()` in `engine/resolution.py`, explains candidate fit and comp-off cost, then applies and revalidates the choice. The publish gate blocks hard errors; pod review checks the signed-in employee's assigned pod and writes the decision and an ops notification to PostgreSQL. A trade-off is that workspace state and version history are a JSON snapshot rather than normalized roster rows.
 
 **How does your system handle conflicting requirements or insufficient staffing?**
 
-Operating calendars and approved leave are treated as hard inputs, so preference scores cannot reopen a closed date or make an unavailable employee work. `validate()` returns structured issues with `why` and suggestions when minimum coverage cannot be met, and the generator includes unresolved issues and repair trace instead of hiding them. The publish gate rejects any roster with a hard error. A trade-off is that the greedy repair may leave an error even when a more global solver could find a feasible arrangement.
+Operating calendars and approved leave are treated as hard inputs, so preference scores cannot reopen a closed date or make an unavailable employee work. `validate()` returns structured issues with `why` and suggestions when minimum coverage cannot be met. The capacity check and multi-brand blast radius expose which required counts would change; the issue panel ranks trained cover and reports comp-off cost. The generator includes unresolved issues and repair trace instead of hiding them, and the publish gate rejects any roster with a hard error. A trade-off is that the greedy repair may leave an error even when a more global solver could find a feasible arrangement.
 
 **Which parts of the process did you automate, and which did you leave under human control? Why?**
 
@@ -162,6 +192,6 @@ I would replace the greedy generator with a CP-SAT model that optimizes coverage
 
 ## Demo and approach notes
 
-- See [DEMO.md](./DEMO.md) for a 3–5 minute walkthrough of generation, a single-owner required-day leave, ranked cover, validation, approvals, and export.
+- See [DEMO.md](./DEMO.md) for the timed 4:22 walkthrough of setup, insights, all three absence scenarios, the publish gate, approvals, notifications, and export.
 - See [APPROACH.md](./APPROACH.md) for the deterministic Python engine, separate validation, and human approval trade-offs.
 - GitHub Actions runs Python tests, lint, and a production build on pushes and pull requests. This project is MIT licensed; see [LICENSE](./LICENSE).
