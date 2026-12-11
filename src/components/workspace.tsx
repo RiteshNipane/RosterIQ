@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRoster } from "@/lib/roster-context";
 import { callEngine } from "@/lib/engine-client";
-import type { Candidate, CoverageCell, DemoGap, EntryStatus, Issue } from "@/lib/types";
+import { RosterInsights } from "@/components/insights";
+import type { Candidate, CoverageCell, DemoGap, EntryStatus, Issue, RosterCellDiff } from "@/lib/types";
 
 const statuses: EntryStatus[] = ["WORK", "WEEKLY_OFF", "HOLIDAY", "LEAVE", "COMPOFF"];
 const labels: Record<EntryStatus, string> = { WORK: "W", WEEKLY_OFF: "Off", HOLIDAY: "Hol", LEAVE: "Lv", COMPOFF: "CO" };
@@ -22,7 +23,7 @@ const chartTones: Record<EntryStatus, string> = {
   COMPOFF: "bg-violet-600"
 };
 
-type View = "company" | "pod" | "brand" | "process" | "employee";
+type View = "company" | "pod" | "brand" | "process" | "employee" | "insights";
 
 type ScenarioKey = "single_owner_sunday" | "three_employee_monday" | "multi_brand_absence";
 type ScenarioTarget = Partial<DemoGap> & { employee_ids?: string[]; employee_names?: string[]; brand_ids?: string[]; note?: string };
@@ -210,6 +211,47 @@ export function Workspace() {
     } catch {
       setCandidates([]);
     }
+  }
+
+  function focusRosterCell(employeeId: string, day: string) {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      document.getElementById(`cell-${employeeId}-${day}`)?.scrollIntoView({ block: "center", inline: "center" });
+    }));
+  }
+
+  function openCoverageInsight(cell: CoverageCell) {
+    const process = config.processes.find((item) => item.id === cell.process_id);
+    if (!process) return;
+    const issue = roster.issues.find((item) => item.severity === "ERROR" && item.process_id === cell.process_id && item.date === cell.date);
+    const allowedIds = new Set(config.employees.filter((employee) => roster.role === "OPS_MANAGER"
+      || (roster.role === "POD_LEAD" ? employee.pod_id === roster.podId : employee.id === roster.employeeId)).map((employee) => employee.id));
+    const assigned = config.assignments.find((assignment) => assignment.process_id === cell.process_id && allowedIds.has(assignment.employee_id))?.employee_id;
+    const targetEmployeeId = issue?.employee_id && allowedIds.has(issue.employee_id)
+      ? issue.employee_id
+      : cell.working_employee_ids.find((id) => allowedIds.has(id)) ?? assigned ?? roster.employeeId;
+    setView("company");
+    setBrandId(process.brand_id);
+    setProcessId(process.id);
+    setSelected({ employeeId: targetEmployeeId, date: cell.date });
+    if (issue) {
+      setIssueBrand(issue.brand_id ?? process.brand_id);
+      setIssueProcess(issue.process_id ?? process.id);
+      setIssueDate(issue.date);
+      void openIssue(issue);
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => document.getElementById(`issue-${issue.code}-${issue.process_id ?? "general"}-${issue.date}`)?.scrollIntoView({ block: "center" })));
+    } else {
+      setActiveIssue(null);
+      setCandidates([]);
+      focusRosterCell(targetEmployeeId, cell.date);
+    }
+  }
+
+  function openDiffCell(item: RosterCellDiff) {
+    setView("company");
+    setBrandId("");
+    setProcessId("");
+    setSelected({ employeeId: item.employee_id, date: item.date });
+    focusRosterCell(item.employee_id, item.date);
   }
 
   useEffect(() => {
@@ -461,11 +503,28 @@ export function Workspace() {
       </section>
 
       <div className="flex flex-wrap items-center gap-2">
-        {(["company", "pod", "brand", "process", "employee"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded-full px-3 py-1.5 text-xs capitalize ${view === item ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{item}</button>)}
+        {(["company", "pod", "brand", "process", "employee", "insights"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded-full px-3 py-1.5 text-xs capitalize ${view === item ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{item}</button>)}
         <select aria-label="Company selection" value={brandId} onChange={(event) => { setBrandId(event.target.value); setProcessId(""); }} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All companies</option>{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
         <select aria-label="Process filter" value={processId} onChange={(event) => setProcessId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5 text-sm"><option value="">All processes</option>{brandProcesses.map((process) => <option key={process.id} value={process.id}>{processName.get(process.id)}</option>)}</select>
       </div>
       <p className="text-xs text-slate-500">Showing {employees.length} employees · {brandId ? brandName.get(brandId) : "all companies"}</p>
+
+      {view === "insights" && <RosterInsights
+        config={config}
+        brands={roster.brands}
+        pods={roster.pods}
+        brandFilter={brandId}
+        processFilter={processId}
+        coverage={coverageRows}
+        issues={roster.issues}
+        metrics={roster.metrics}
+        lastDiff={roster.lastDiff}
+        role={roster.role}
+        podId={roster.podId}
+        employeeId={roster.employeeId}
+        onOpenCoverage={openCoverageInsight}
+        onOpenDiff={openDiffCell}
+      />}
 
       {(view === "brand" || view === "process") && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -507,7 +566,7 @@ export function Workspace() {
         <p className="mt-2 text-slate-600">{demoGapIsCurrentMonth ? roster.demoGap?.note : `The seeded absence scenario is in ${roster.demoGap?.date.slice(0, 7)}. Switch to that month to replay it.`}</p>
       </section>}
 
-      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="fairness-title">
+      {view !== "insights" && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="fairness-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 id="fairness-title" className="font-semibold">Sunday and holiday duty fairness</h3>
           {view !== "company" && roster.pods.length > 1 && <label className="flex items-center gap-2 text-sm">Pod
@@ -559,9 +618,9 @@ export function Workspace() {
                 {!selectedFairnessRow.eligible.length && <p className="mt-3 text-xs text-slate-500">No employees in this pod are eligible for Sunday or holiday duty this month.</p>}
               </div>;
             })() : <p className="mt-3 text-sm text-slate-500">No pod is available for this account.</p>}
-      </section>
+      </section>}
 
-      <div className="roster-scroll rounded-2xl border border-emerald-950/10 bg-white">
+      {view !== "insights" && <div className="roster-scroll rounded-2xl border border-emerald-950/10 bg-white">
         <table className="min-w-max border-separate border-spacing-0 text-xs">
           <thead>
             <tr>
@@ -585,9 +644,9 @@ export function Workspace() {
           </tbody>
         </table>
         {!employees.length && <p className="p-4 text-sm text-slate-500">No employees match this view.</p>}
-      </div>
+      </div>}
 
-      {canManageRoster && selected && selectedEntry && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
+      {view !== "insights" && canManageRoster && selected && selectedEntry && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">
         <h3 className="font-semibold">Edit {config.employees.find((employee) => employee.id === selected.employeeId)?.name} on {selected.date}</h3>
         <p className="mt-1 text-slate-500">Status {selectedEntry.status}{selectedEntry.locked ? " · locked" : ""} · source {selectedEntry.source}</p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -596,7 +655,7 @@ export function Workspace() {
         </div>
       </section>}
 
-      <section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+      {view !== "insights" && <section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
         <div className="rounded-2xl border border-emerald-950/10 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold">Issues · {errors.length} errors · {warnings.length} warnings</h3>
@@ -651,7 +710,7 @@ export function Workspace() {
             </div>
           </>}
         </div>
-      </section>
+      </section>}
 
       {showGenerate && <div className="fixed inset-0 z-40 grid place-items-center bg-ink/40 p-4">
         <div className="w-full max-w-lg rounded-2xl bg-white p-5">

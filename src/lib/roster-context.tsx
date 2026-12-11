@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { callEngine } from "./engine-client";
 import type {
   AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload, DemoScenarioBaseline,
-  EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision,
+  EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision, RosterCellDiff,
   PersistenceStatus, RosterStatus, VersionSnapshot, WorkspaceSnapshot
 } from "./types";
 
@@ -25,6 +25,7 @@ type RosterApi = {
   entries: Entry[];
   historyEntries: Entry[];
   issues: Issue[];
+  lastDiff: RosterCellDiff[];
   metrics: Metrics | null;
   trace: string[];
   demoGap: DemoGap | null;
@@ -94,6 +95,26 @@ function hasCellChanges(before: Entry[], after: Entry[]): boolean {
   return Array.from(new Set([...previous.keys(), ...current.keys()])).some((key) => previous.get(key) !== current.get(key));
 }
 
+function diffRosterEntries(before: Entry[], after: Entry[]): RosterCellDiff[] {
+  const previous = new Map(before.map((entry) => [`${entry.employee_id}|${entry.date}`, entry.status]));
+  const current = new Map(after.map((entry) => [`${entry.employee_id}|${entry.date}`, entry.status]));
+  const diffs: RosterCellDiff[] = [];
+  for (const key of Array.from(new Set([...previous.keys(), ...current.keys()])).sort()) {
+    const beforeStatus = previous.get(key) ?? null;
+    const afterStatus = current.get(key) ?? null;
+    if (beforeStatus === afterStatus) continue;
+    const separator = key.lastIndexOf("|");
+    diffs.push({
+      employee_id: key.slice(0, separator),
+      date: key.slice(separator + 1),
+      before: beforeStatus,
+      after: afterStatus,
+      kind: beforeStatus === null ? "ADDED" : afterStatus === null ? "REMOVED" : "CHANGED"
+    });
+  }
+  return diffs;
+}
+
 function hasLegacyDemoSeedShape(snapshot: WorkspaceSnapshot): boolean {
   if (snapshot.month !== "2027-01" || snapshot.config.month !== "2027-01"
     || snapshot.config.employees.length !== 34 || snapshot.brands.length !== 25
@@ -160,6 +181,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = useState<EngineConfig | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [issues, setIssues] = useState<Issue[]>([]);
+  const [lastDiff, setLastDiff] = useState<RosterCellDiff[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [trace, setTrace] = useState<string[]>([]);
   const [demoGap, setDemoGap] = useState<DemoGap | null>(null);
@@ -330,6 +352,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         setPods(snapshot.pods);
         setConfig(snapshot.config);
         setEntries(snapshot.entries);
+        setLastDiff([]);
         setIssues(snapshot.issues);
         setMetrics(snapshot.metrics);
         setTrace(snapshot.trace);
@@ -375,6 +398,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setPods(payload.pods);
       setConfig(payload.config);
       setEntries(payload.generated.entries);
+      setLastDiff([]);
       setIssues(payload.generated.issues);
       setMetrics(payload.generated.metrics);
       setTrace(payload.generated.trace);
@@ -465,6 +489,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         fairness_weight: weights?.fairness ?? 1
       });
       const forked = hasCellChanges(entries, result.entries) && forkPublished(entries);
+      setLastDiff(diffRosterEntries(entries, result.entries));
       setEntries(result.entries);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
@@ -504,6 +529,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       setConfig(nextConfig);
       setEntries(result.entries);
+      setLastDiff([]);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
       setTrace(result.trace);
@@ -534,6 +560,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       setConfig(restoredConfig);
       if (snapshot.demo_gap) setDemoGap(snapshot.demo_gap);
+      setLastDiff(snapshot.month === config.month ? diffRosterEntries(entries, snapshot.entries) : []);
       setEntries(snapshot.entries);
       setIssues(restoredIssues);
       setMetrics(restoredMetrics);
@@ -568,6 +595,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (!comparison || !config) return;
     const plan = comparison[which];
     const forked = hasCellChanges(entries, plan.entries) && forkPublished(entries);
+    setLastDiff(diffRosterEntries(entries, plan.entries));
     setEntries(plan.entries);
     setIssues(plan.unresolved_issues);
     setMetrics(plan.metrics);
@@ -594,6 +622,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       const forked = hasCellChanges(before, after) && forkPublished(before);
       const beforeErrors = issues.filter((issue) => issue.severity === "ERROR").length;
       const afterErrors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
+      setLastDiff(diffRosterEntries(before, after));
       setEntries(after);
       setIssues(nextIssues);
       setMetrics(nextMetrics);
@@ -642,6 +671,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setEntries(after);
+      setLastDiff(diffRosterEntries(before, after));
       setIssues(nextIssues);
       setMetrics(nextMetrics);
       log("demo-injected-error", `${targetEmployee} changed to WEEKLY_OFF on ${date}; ${blocker.code} added for ${processId}.`);
@@ -667,6 +697,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       const result = await callEngine<{ entries: Entry[]; issues: Issue[] }>({ op: "apply", config, entries: before, issue, candidate });
       const nextMetrics = await measureRoster(result.entries);
       const forked = hasCellChanges(before, result.entries) && forkPublished(before);
+      setLastDiff(diffRosterEntries(before, result.entries));
       setEntries(result.entries);
       setIssues(result.issues);
       const errors = result.issues.filter((item) => item.severity === "ERROR").length;
@@ -712,6 +743,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after, nextConfig), measureRoster(after, nextConfig)]);
       const forked = hasCellChanges(before, after) && forkPublished(before);
       setConfig(nextConfig);
+      setLastDiff(diffRosterEntries(before, after));
       setEntries(after);
       setIssues(nextIssues);
       const errors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
@@ -725,6 +757,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       const baseline = scenarioBaseline.current;
       if (baseline) {
         setConfig(baseline.config);
+        setLastDiff(diffRosterEntries(after, baseline.entries));
         setEntries(baseline.entries);
         setIssues(baseline.issues);
         setMetrics(baseline.metrics);
@@ -749,6 +782,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     const baseline = scenarioBaseline.current;
     if (!baseline) return;
     setConfig(baseline.config);
+    setLastDiff(diffRosterEntries(entries, baseline.entries));
     setEntries(baseline.entries);
     setIssues(baseline.issues);
     setMetrics(baseline.metrics);
@@ -849,6 +883,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       const forked = hasCellChanges(entries, result.entries) && forkPublished(entries);
       setConfig(nextConfig);
+      setLastDiff(diffRosterEntries(entries, result.entries));
       setEntries(result.entries);
       setIssues(nextIssues);
       setMetrics(result.metrics);
@@ -1000,7 +1035,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }
 
   const value: RosterApi = {
-    ready, busy, persistenceStatus, authEnabled, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, metrics, trace, demoGap,
+    ready, busy, persistenceStatus, authEnabled, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, lastDiff, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, setMonth, restoreVersion, dismissToast: () => setToast(""),
     generate, comparePlans, usePlan, validateEntries, editCell, injectTestError, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup,
     decideLeave, requestLeave, submitForApproval, reviewPod, quickApprovePod, publish, visibleNotices, actor,

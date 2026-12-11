@@ -10,6 +10,14 @@ export type Entry = {
   source: "GENERATED" | "MANUAL" | "RESOLUTION";
 };
 
+export type RosterCellDiff = {
+  employee_id: string;
+  date: string;
+  before: EntryStatus | null;
+  after: EntryStatus | null;
+  kind: "ADDED" | "CHANGED" | "REMOVED";
+};
+
 export type Issue = {
   code: string;
   severity: "ERROR" | "WARNING";
