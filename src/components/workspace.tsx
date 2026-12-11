@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRoster } from "@/lib/roster-context";
 import { callEngine } from "@/lib/engine-client";
-import type { Candidate, CoverageCell, EntryStatus, Issue } from "@/lib/types";
+import type { Candidate, CoverageCell, DemoGap, EntryStatus, Issue } from "@/lib/types";
 
 const statuses: EntryStatus[] = ["WORK", "WEEKLY_OFF", "HOLIDAY", "LEAVE", "COMPOFF"];
 const labels: Record<EntryStatus, string> = { WORK: "W", WEEKLY_OFF: "Off", HOLIDAY: "Hol", LEAVE: "Lv", COMPOFF: "CO" };
@@ -23,6 +23,36 @@ const chartTones: Record<EntryStatus, string> = {
 };
 
 type View = "company" | "pod" | "brand" | "process" | "employee";
+
+type ScenarioKey = "single_owner_sunday" | "three_employee_monday" | "multi_brand_absence";
+type ScenarioTarget = Partial<DemoGap> & { employee_ids?: string[]; employee_names?: string[]; brand_ids?: string[]; note?: string };
+type ScenarioPreview = {
+  employee_id: string;
+  employee_name: string;
+  date: string;
+  primary_gaps: Array<{ brand_id: string; process_id: string; process_name: string; date: string; employee_id: string }>;
+  issues_created: Issue[];
+  brand_capacity: Array<{
+    brand_id: string;
+    verdict: "CAN_COVER" | "CAN_COVER_WITH_COST" | "CANNOT_COVER";
+    explanation: string;
+    processes: Array<{
+      process_id: string;
+      process_name: string;
+      required: number;
+      working_before: number;
+      working_after_absence: number;
+      verdict: "CAN_COVER" | "CAN_COVER_WITH_COST" | "CANNOT_COVER";
+      explanation: string;
+      who_can_cover: Array<{ employee_id: string; employee_name: string; role: string; current_status: string; costs_comp_off: boolean; can_cover: boolean }>;
+    }>;
+  }>;
+  blast_radius: Array<{
+    brand_id: string; process_id: string; process_name: string; role: string; date: string;
+    required: number; working_before: number; working_after: number; issue_codes_created: string[];
+  }>;
+  resolutions: Array<{ issue: Issue; candidates: Candidate[] }>;
+};
 
 function download(filename: string, content: string, type: string) {
   const blob = new Blob([content], { type });
@@ -54,6 +84,10 @@ export function Workspace() {
   const [fairnessPodId, setFairnessPodId] = useState(roster.podId);
   const [warningFilter, setWarningFilter] = useState<string | null>(null);
   const [showLowSlack, setShowLowSlack] = useState(false);
+  const [scenarioPreview, setScenarioPreview] = useState<ScenarioPreview | null>(null);
+  const [scenarioKey, setScenarioKey] = useState<ScenarioKey | null>(null);
+  const [scenarioLoading, setScenarioLoading] = useState(false);
+  const [scenarioError, setScenarioError] = useState("");
 
   const config = roster.config!;
   const canManageRoster = roster.role === "OPS_MANAGER";
@@ -198,6 +232,31 @@ export function Workspace() {
   const coverageByKey = new Map(coverageRows.map((cell) => [`${cell.process_id}|${cell.date}`, cell]));
   const gapDates = new Set(roster.issues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
 
+  async function inspectScenario(key: ScenarioKey) {
+    setScenarioLoading(true);
+    setScenarioError("");
+    setScenarioKey(key);
+    try {
+      const result = await callEngine<{ scenarios: Record<ScenarioKey, ScenarioTarget> }>({ op: "scenario_options", config, entries: roster.entries });
+      const target = result.scenarios[key];
+      if (!target?.date) throw new Error("This scenario is not available in the current roster month. Switch to January 2027 and try again.");
+      const employeeId = key === "three_employee_monday" ? target.employee_ids?.[0] : target.employee_id;
+      if (!employeeId) throw new Error("The scenario has no employee scheduled for the selected date.");
+      const preview = await callEngine<ScenarioPreview>({ op: "scenario_preview", config, entries: roster.entries, history_entries: roster.historyEntries, employee_id: employeeId, date: target.date });
+      setScenarioPreview(preview);
+    } catch (reason) {
+      setScenarioPreview(null);
+      setScenarioError(reason instanceof Error ? reason.message : "Could not preview this absence scenario.");
+    } finally {
+      setScenarioLoading(false);
+    }
+  }
+
+  async function applyScenarioPreview() {
+    if (!scenarioPreview) return;
+    await roster.applyAbsenceScenario(scenarioPreview.employee_id, scenarioPreview.date);
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -220,6 +279,61 @@ export function Workspace() {
           ["Preferences", roster.metrics ? `${roster.metrics.preference_satisfaction_pct}%` : "—"]
         ].map(([label, value]) => <article key={label} className="rounded-2xl border border-emerald-950/10 bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>)}
       </div>
+
+      {canManageRoster && <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="what-if-title">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h3 id="what-if-title" className="font-semibold">What-if: absence impact</h3><p className="mt-1 text-sm text-slate-600">Preview the affected process-days and coverage before changing the roster. Preview does not mutate roster data.</p></div>
+          {roster.scenarioApplied && roster.demoMode && <button className="rounded-lg border border-emerald-950/20 px-3 py-2 text-sm font-medium" disabled={roster.busy} onClick={roster.resetScenario}>Reset scenario</button>}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button aria-pressed={scenarioKey === "single_owner_sunday"} className={`rounded-lg px-3 py-2 text-sm font-medium ${scenarioKey === "single_owner_sunday" ? "bg-ink text-white" : "border border-emerald-950/15 bg-canvas text-ink"}`} disabled={scenarioLoading || roster.busy || roster.scenarioApplied} onClick={() => void inspectScenario("single_owner_sunday")}>Single-owner Sunday leave</button>
+          <button aria-pressed={scenarioKey === "three_employee_monday"} className={`rounded-lg px-3 py-2 text-sm font-medium ${scenarioKey === "three_employee_monday" ? "bg-ink text-white" : "border border-emerald-950/15 bg-canvas text-ink"}`} disabled={scenarioLoading || roster.busy || roster.scenarioApplied} onClick={() => void inspectScenario("three_employee_monday")}>One of three on leave</button>
+          <button aria-pressed={scenarioKey === "multi_brand_absence"} className={`rounded-lg px-3 py-2 text-sm font-medium ${scenarioKey === "multi_brand_absence" ? "bg-ink text-white" : "border border-emerald-950/15 bg-canvas text-ink"}`} disabled={scenarioLoading || roster.busy || roster.scenarioApplied} onClick={() => void inspectScenario("multi_brand_absence")}>Multi-brand employee absent</button>
+        </div>
+        {scenarioLoading && <p className="mt-3 rounded-lg bg-canvas p-3 text-sm text-slate-600" role="status">Calculating the absence against current coverage…</p>}
+        {scenarioError && <p className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{scenarioError}</p>}
+        {scenarioPreview && <div className="mt-4 space-y-4" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-canvas p-3">
+            <div><p className="font-semibold">{scenarioPreview.employee_name} · {scenarioPreview.date}</p><p className="mt-1 text-xs text-slate-600">Primary owner absent in {scenarioPreview.primary_gaps.length} required process(es). This is an ownership gap; it becomes a coverage error only if working staff fall below the required count.</p></div>
+            {!roster.scenarioApplied
+              ? <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={roster.busy || scenarioLoading} onClick={() => void applyScenarioPreview()}>Apply and revalidate</button>
+              : <span className="rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">Scenario applied and revalidated</span>}
+          </div>
+          <div>
+            <h4 className="text-sm font-semibold">Brand capacity check</h4>
+            <p className="mt-1 text-xs text-slate-500">The verdict uses the validator’s required staff and backup capacity. An off-day cover is labelled with its comp-off cost.</p>
+            <div className="mt-2 grid gap-3 lg:grid-cols-2">{scenarioPreview.brand_capacity.map((brand) => <article key={brand.brand_id} className="rounded-xl border border-emerald-950/10 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><h5 className="font-semibold">{brandName.get(brand.brand_id) ?? brand.brand_id}</h5><span className={`rounded-md px-2 py-1 text-xs font-semibold ${brand.verdict === "CANNOT_COVER" ? "bg-rose-100 text-rose-900" : brand.verdict === "CAN_COVER_WITH_COST" ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-900"}`}>{brand.verdict.replace(/_/g, " ")}</span></div>
+              <p className="mt-1 text-xs text-slate-600">{brand.explanation}</p>
+              <div className="mt-2 space-y-2">{brand.processes.map((process) => <div key={process.process_id} className="rounded-lg bg-canvas p-2 text-xs">
+                <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{process.process_name}</span><span>{process.working_after_absence}/{process.required} working after · {process.verdict.replace(/_/g, " ")}</span></div>
+                <p className="mt-1 text-slate-600">Before: {process.working_before}/{process.required}. {process.explanation}</p>
+                {process.who_can_cover.length > 0 && <p className="mt-1 text-slate-600">Assigned cover: {process.who_can_cover.map((person) => `${person.employee_name} (${person.role.toLowerCase()}, ${person.current_status.toLowerCase()}${person.costs_comp_off ? ", 1 comp-off" : ""}${person.can_cover ? ", can cover" : ""})`).join(" · ")}</p>}
+              </div>)}</div>
+            </article>)}</div>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <div>
+              <h4 className="text-sm font-semibold">Blast radius</h4>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-emerald-950/10"><table className="w-full min-w-[580px] text-left text-xs"><thead className="bg-canvas text-slate-600"><tr><th className="p-2">Brand / process</th><th className="p-2">Required</th><th className="p-2">Before</th><th className="p-2">After</th><th className="p-2">New issue</th></tr></thead><tbody>
+                {scenarioPreview.blast_radius.map((row) => <tr key={`${row.process_id}|${row.date}`} className="border-t border-emerald-950/10"><th className="p-2 font-medium">{brandName.get(row.brand_id) ?? row.brand_id} · {row.process_name}<span className="block font-normal text-slate-500">{row.role.toLowerCase()} · {row.date}</span></th><td className="p-2">{row.required}</td><td className="p-2">{row.working_before}</td><td className="p-2">{row.working_after}</td><td className="p-2">{row.issue_codes_created.length ? row.issue_codes_created.join(", ") : "None"}</td></tr>)}
+              </tbody></table>{!scenarioPreview.blast_radius.length && <p className="p-3 text-xs text-slate-500">No required process-days are assigned to this employee on the selected date.</p>}</div>
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold">Coverage issues and ranked resolutions</h4>
+              {scenarioPreview.issues_created.some((issue) => issue.severity === "ERROR")
+                ? <ul className="mt-2 space-y-2">{scenarioPreview.resolutions.map(({ issue, candidates: ranked }) => <li key={`${issue.process_id}|${issue.date}|${issue.code}`} className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs">
+                  <p className="font-semibold text-rose-900">{issue.code} · {issue.message}</p>
+                  {ranked.length ? <ol className="mt-2 list-decimal space-y-1 pl-5">{ranked.slice(0, 3).map((candidate) => <li key={candidate.employee_id}><span className="font-medium">{candidate.employee_name}</span> · {candidate.costs_comp_off ? "1 comp-off" : "no comp-off cost"}<span className="block text-slate-600">{candidate.reasons.slice(0, 2).join(" ")}</span></li>)}</ol> : <p className="mt-2 text-rose-800">No eligible trained resolution is currently ranked.</p>}
+                </li>)}</ul>
+                : <p className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">No new hard coverage error. Existing assigned staff keep each required process at or above minimum. The primary owner gap remains visible above.</p>}
+              {scenarioPreview.issues_created.filter((issue) => issue.severity === "ERROR").length === 0 && scenarioPreview.issues_created.some((issue) => issue.severity === "WARNING") && <p className="mt-2 text-xs text-slate-500">The preview also changes {scenarioPreview.issues_created.filter((issue) => issue.severity === "WARNING").length} warning(s); see the issue list after applying.</p>}
+            </div>
+          </div>
+          {roster.scenarioApplied && !roster.demoMode && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">DEMO_MODE is off, so Reset scenario is hidden. Enable DEMO_MODE in the deployment environment to use the Ops Manager demo reset.</p>}
+        </div>}
+        {roster.scenarioApplied && !scenarioPreview && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">An absence scenario is already applied. {roster.demoMode ? "Reset it to inspect another scenario." : "Reset is available when DEMO_MODE is enabled."}</p>}
+      </section>}
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="preference-explanation-title">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -300,7 +414,7 @@ export function Workspace() {
             <h3 className="font-semibold">{focusEmployee.name}</h3>
             <p className="text-slate-500">Weekly offs {roster.metrics?.weekly_off_counts[focusEmployee.id] ?? 0} · Sundays worked {roster.metrics?.sunday_duty_counts[focusEmployee.id] ?? 0} · Holiday duty {roster.metrics?.holiday_duty_counts[focusEmployee.id] ?? 0}</p>
           </div>
-          {canManageRoster && demoGapIsCurrentMonth && roster.demoGap && <button className="rounded-lg bg-amber-100 px-3 py-2 text-amber-950" onClick={() => void roster.runWhatIf()}>What if? {roster.demoGap.employee_name} leave on {roster.demoGap.date}</button>}
+          {canManageRoster && demoGapIsCurrentMonth && roster.demoGap && <span className="rounded-lg bg-canvas px-3 py-2 text-xs text-slate-600">Scripted leave: Sunday {roster.demoGap.date} · see What-if above</span>}
         </div>
         <p className="mt-2 text-slate-600">{demoGapIsCurrentMonth ? roster.demoGap?.note : `The seeded absence scenario is in ${roster.demoGap?.date.slice(0, 7)}. Switch to that month to replay it.`}</p>
       </section>}

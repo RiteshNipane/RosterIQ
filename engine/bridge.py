@@ -10,6 +10,7 @@ from .compare import compare_plans
 from .generate import calculate_metrics, generate_roster
 from .regenerate import regenerate
 from .resolution import Candidate, apply_resolution, suggest_resolutions
+from .scenarios import absence_impact, evaluate_brand_capacity, find_scenarios, preview_absence
 from .validate import EngineIndex, effective_working_by_day
 from .types import Issue, config_from_dict, entry_from_dict
 from .validate import validate
@@ -92,6 +93,22 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]
         return {"candidates": _plain(suggest_resolutions(_issue(payload["issue"]), entries, config, history_entries=history))}
+    if op == "scenario_options":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return {"scenarios": _plain(find_scenarios(config, entries))}
+    if op == "scenario_preview":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return _plain(preview_absence(entries, config, str(payload["employee_id"]), str(payload["date"]), history_entries=history))
+    if op == "brand_capacity":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return _plain(evaluate_brand_capacity(entries, config, str(payload["brand_id"]), str(payload["employee_id"]), str(payload["date"])))
+    if op == "absence_impact":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return {"impact": _plain(absence_impact(entries, config, str(payload["employee_id"]), str(payload["date"]), history_entries=history)) }
     if op == "apply":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]

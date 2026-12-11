@@ -3,19 +3,6 @@ from __future__ import annotations
 from .types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Leave, Preference, Process
 
 MONTH = "2027-01"
-# Sundays on this brand are already covered by the designated backup. The scripted
-# The seeded change-demo uses a date where a trained backup can cover without creating
-# a second hard error when their weekly off is swapped.
-DEMO_GAP = {
-    "employee_id": "e01",
-    "employee_name": "Aarav Mehta",
-    "brand_id": "b01",
-    "brand_name": "Aster Home",
-    "process_id": "p01-cs",
-    "process_name": "Customer Support",
-    "date": "2027-01-07",
-    "note": "Required ALL_365 day where Aarav Mehta is the only working assignee. Applying leave here opens a coverage gap that a trained backup can resolve without creating another hard error.",
-}
 EMPLOYEE_NAMES = [
     "Aarav Mehta", "Anaya Rao", "Ishaan Shah", "Diya Nair", "Rohan Iyer", "Mira Kapoor", "Kabir Das", "Sara Menon",
     "Dev Patel", "Nisha Sen", "Arjun Bose", "Tara Kulkarni", "Neil Thomas", "Aditi Jain", "Veer Sethi", "Leela Roy",

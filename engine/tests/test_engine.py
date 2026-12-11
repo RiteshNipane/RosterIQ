@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from datetime import date
 from engine.calendar import is_required, required_staff
 from engine.compare import compare_plans
 from engine.demo import create_demo_data
 from engine.generate import _improve_preferred_weekly_offs, calculate_metrics, generate_roster
 from engine.regenerate import regenerate
 from engine.resolution import apply_resolution, suggest_resolutions
+from engine.scenarios import absence_impact, evaluate_brand_capacity, find_scenarios, preview_absence
 from engine.types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Issue, Leave, Preference, Process, RosterEntry
 from engine.validate import effective_working_by_day, EngineIndex, validate
 from engine.workflow import can_publish, notify
@@ -334,7 +336,7 @@ class DemoValidationTests(unittest.TestCase):
         self.assertLessEqual(sum(issue.code == "UNFAIR_DISTRIBUTION" for issue in issues), pod_count)
         self.assertIn("Validation completed: 0 hard error(s)", result["trace"][-1])
 
-    def test_demo_leave_opens_gap_and_ranked_backup_clears_it(self) -> None:
+    def test_leave_gap_has_ranked_backup_resolution(self) -> None:
         cfg, _brands, _pods = create_demo_data()
         entries = generate_roster(cfg)["entries"]
         day = "2027-01-07"
@@ -349,6 +351,70 @@ class DemoValidationTests(unittest.TestCase):
         applied = apply_resolution(candidates[0], gap, changed, cfg)
         self.assertFalse(any(issue.severity == "ERROR" and issue.process_id == "p01-cs" and issue.date == day for issue in applied["issues"]))
         self.assertFalse(any(issue.severity == "ERROR" for issue in applied["issues"]))
+
+    def test_single_owner_scenario_uses_sunday_and_marks_one_primary_gap(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        original_entries = entries.copy()
+        scenario = find_scenarios(cfg, entries)["single_owner_sunday"]
+        self.assertTrue(scenario)
+        self.assertEqual(date.fromisoformat(scenario["date"]).weekday(), 6)
+        self.assertEqual(scenario["process_id"], "p01-cs")
+        preview = preview_absence(entries, cfg, scenario["employee_id"], scenario["date"])
+        self.assertEqual(len(preview["primary_gaps"]), 1)
+        self.assertEqual(preview["primary_gaps"][0]["process_id"], "p01-cs")
+        self.assertEqual(entries, original_entries)
+
+    def test_three_employee_monday_capacity_names_cover(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        scenario = find_scenarios(cfg, entries)["three_employee_monday"]
+        self.assertEqual(date.fromisoformat(scenario["date"]).weekday(), 0)
+        self.assertEqual(scenario["process_id"], "p21-ndr")
+        self.assertEqual(EngineIndex(cfg).req_cache[("p21-ndr", scenario["date"])], 2)
+        capacity = evaluate_brand_capacity(entries, cfg, "b21", "e21", scenario["date"])
+        self.assertIn(capacity["verdict"], {"CAN_COVER", "CAN_COVER_WITH_COST"})
+        ndr = next(item for item in capacity["processes"] if item["process_id"] == "p21-ndr")
+        self.assertTrue(any(item["employee_id"] == "e22" and item["can_cover"] for item in ndr["who_can_cover"]))
+
+    def test_capacity_reports_cannot_cover_with_explanation(self) -> None:
+        cfg = config()
+        roster = [RosterEntry("e1", "2026-12-01", "WORK")]
+        result = evaluate_brand_capacity(roster, cfg, "b1", "e1", "2026-12-01")
+        self.assertEqual(result["verdict"], "CANNOT_COVER")
+        self.assertIn("no assigned available cover", result["processes"][0]["explanation"])
+
+    def test_capacity_labels_off_day_cover_with_comp_off_cost(self) -> None:
+        cfg = config(
+            employees=[person(), person("e2")],
+            assignments=[Assignment("e1", "p1", "PRIMARY", 70), Assignment("e2", "p1", "BACKUP", 30)],
+        )
+        roster = [RosterEntry("e1", "2026-12-01", "WORK"), RosterEntry("e2", "2026-12-01", "WEEKLY_OFF")]
+        result = evaluate_brand_capacity(roster, cfg, "b1", "e1", "2026-12-01")
+        self.assertEqual(result["verdict"], "CAN_COVER_WITH_COST")
+        self.assertTrue(any(item["employee_id"] == "e2" and item["costs_comp_off"] and item["can_cover"] for item in result["processes"][0]["who_can_cover"]))
+
+    def test_multibrand_absence_impact_lists_each_brand(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        scenario = find_scenarios(cfg, entries)["multi_brand_absence"]
+        self.assertEqual(EngineIndex(cfg).req_cache[("p25-cs", scenario["date"])], 3)
+        impacts = absence_impact(entries, cfg, scenario["employee_id"], scenario["date"])
+        self.assertGreater(len({item["brand_id"] for item in impacts}), 1)
+        self.assertIn("p25-cs", {item["process_id"] for item in impacts})
+
+    def test_scenario_preview_does_not_mutate_inputs_and_returns_ranked_resolution(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        entries = generate_roster(cfg)["entries"]
+        before_config, before_entries = cfg, entries.copy()
+        scenario = find_scenarios(cfg, entries)["multi_brand_absence"]
+        preview = preview_absence(entries, cfg, scenario["employee_id"], scenario["date"])
+        self.assertIs(cfg, before_config)
+        self.assertEqual(entries, before_entries)
+        self.assertTrue(any(row["issue"].code == "UNDER_MIN_STAFF" for row in preview["resolutions"]))
+        ranked = next(row["candidates"] for row in preview["resolutions"] if row["issue"].code == "UNDER_MIN_STAFF")
+        self.assertTrue(ranked)
+        self.assertTrue(all(candidate.reasons for candidate in ranked))
 
     def test_publish_gate_blocks_hard_errors(self) -> None:
         issues = validate([], config())

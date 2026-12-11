@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { callEngine } from "./engine-client";
 import type {
-  AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload,
+  AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload, DemoScenarioBaseline,
   EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision,
   PersistenceStatus, RosterStatus, VersionSnapshot, WorkspaceSnapshot
 } from "./types";
@@ -23,10 +23,13 @@ type RosterApi = {
   pods: Pod[];
   config: EngineConfig | null;
   entries: Entry[];
+  historyEntries: Entry[];
   issues: Issue[];
   metrics: Metrics | null;
   trace: string[];
   demoGap: DemoGap | null;
+  demoMode: boolean;
+  scenarioApplied: boolean;
   version: number;
   status: RosterStatus;
   versions: VersionSnapshot[];
@@ -47,7 +50,8 @@ type RosterApi = {
   editCell: (employeeId: string, date: string, status: EntryStatus, locked?: boolean) => Promise<void>;
   loadCandidates: (issue: Issue) => Promise<Candidate[]>;
   applyCandidate: (issue: Issue, candidate: Candidate) => Promise<void>;
-  runWhatIf: () => Promise<void>;
+  applyAbsenceScenario: (employeeId: string, date: string) => Promise<void>;
+  resetScenario: () => void;
   updateConfig: (recipe: (config: EngineConfig, brands: Brand[]) => { config: EngineConfig; brands: Brand[] }, message: string) => void;
   updatePods: (pods: Pod[]) => void;
   regenerateSetup: () => Promise<void>;
@@ -136,6 +140,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>("CONNECTING");
   const [authEnabled, setAuthEnabled] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+  const [scenarioApplied, setScenarioApplied] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [role, setRole] = useState<AppRole>("OPS_MANAGER");
@@ -159,6 +165,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const persistenceEnabled = useRef(false);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const persistenceRevision = useRef<number | null>(null);
+  const scenarioBaseline = useRef<DemoScenarioBaseline | null>(null);
 
   const actor = role === "OPS_MANAGER" ? "Ops Manager" : role === "POD_LEAD" ? `Pod lead ${podId}` : employeeId;
 
@@ -177,8 +184,9 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       return { enabled: true, authenticated: false };
     }
     if (!response.ok) throw new Error("Could not verify the current user session.");
-    const data = await response.json() as { enabled: boolean; authenticated?: boolean; role?: AppRole; employeeId?: string | null };
+    const data = await response.json() as { enabled: boolean; authenticated?: boolean; demoMode?: boolean; role?: AppRole; employeeId?: string | null };
     setAuthEnabled(data.enabled);
+    setDemoMode(data.demoMode === true);
     if (data.enabled && data.authenticated) {
       setRole(data.role ?? "EMPLOYEE");
       setEmployeeId(data.employeeId ?? "");
@@ -317,14 +325,26 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         setIssues(snapshot.issues);
         setMetrics(snapshot.metrics);
         setTrace(snapshot.trace);
-        setDemoGap(snapshot.demo_gap);
+        let currentDemoGap = snapshot.demo_gap;
+        try {
+          const scenarioOptions = await callEngine<{ scenarios: { single_owner_sunday?: DemoGap } }>({
+            op: "scenario_options", config: snapshot.config, entries: snapshot.entries
+          });
+          if (scenarioOptions.scenarios.single_owner_sunday?.date) currentDemoGap = scenarioOptions.scenarios.single_owner_sunday;
+          snapshot = { ...snapshot, demo_gap: currentDemoGap };
+        } catch {
+          // Keep the saved scenario if the engine cannot refresh the target right now.
+        }
+        setDemoGap(currentDemoGap);
         setVersion(snapshot.version);
         setStatus(snapshot.status);
         setVersions(snapshot.versions);
         setChangelog(snapshot.changelog);
         setNotices(snapshot.notices);
         setDecisions(snapshot.decisions);
-        const signedInEmployee = session.enabled && session.authenticated ? session.employeeId ?? "" : snapshot.demo_gap.employee_id;
+        scenarioBaseline.current = snapshot.demo_scenario_baseline ?? null;
+        setScenarioApplied(Boolean(snapshot.demo_scenario_baseline));
+        const signedInEmployee = session.enabled && session.authenticated ? session.employeeId ?? "" : currentDemoGap.employee_id;
         setPodId(session.enabled && session.authenticated && session.role === "POD_LEAD"
           ? snapshot.pods.find((pod) => pod.lead_employee_id === signedInEmployee)?.id ?? ""
           : snapshot.pods[0]?.id ?? "pod1");
@@ -369,7 +389,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (!ready || !config || !metrics || !persistenceEnabled.current || (authEnabled && role !== "OPS_MANAGER")) return;
     const snapshot: WorkspaceSnapshot = {
       month: config.month, brands, pods, config, demo_gap: demoGap!, entries, issues, metrics, trace,
-      version, status, versions, changelog, notices, decisions
+      version, status, versions, changelog, notices, decisions,
+      demo_scenario_baseline: scenarioBaseline.current ?? undefined
     };
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -393,7 +414,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       });
     }, 400);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [ready, authEnabled, role, brands, pods, config, entries, issues, metrics, trace, demoGap, version, status, versions, changelog, notices, decisions]);
+  }, [ready, authEnabled, role, brands, pods, config, entries, issues, metrics, trace, demoGap, version, status, versions, changelog, notices, decisions, scenarioApplied]);
 
   function boundaryHistory(targetMonth: string): Entry[] {
     if (!config) return [];
@@ -491,7 +512,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function restoreVersion(snapshot: VersionSnapshot) {
-    if (!config || role !== "OPS_MANAGER") return;
+    if (!config || !metrics || role !== "OPS_MANAGER") return;
     const restoredConfig = snapshot.config ?? { ...config, month: snapshot.month ?? config.month };
     setBusy(true);
     try {
@@ -612,13 +633,22 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  async function runWhatIf() {
-    if (!config || !demoGap) return;
+  async function applyAbsenceScenario(targetEmployeeId: string, day: string) {
+    const currentMetrics = metrics;
+    if (!config || currentMetrics === null || role !== "OPS_MANAGER") return;
+    const target = config.employees.find((employee) => employee.id === targetEmployeeId);
+    if (!target) return;
+    if (scenarioBaseline.current) {
+      setToast("Reset the current demo scenario before applying another one.");
+      return;
+    }
     const before = entries;
+    scenarioBaseline.current = { config, entries, issues, metrics: currentMetrics, version, status, decisions, versions };
     const forked = forkPublished(before);
-    const leave: Leave = { employee_id: demoGap.employee_id, date_from: demoGap.date, date_to: demoGap.date, type: "PLANNED", status: "APPROVED" };
-    const nextConfig: EngineConfig = { ...config, leaves: [...config.leaves, leave] };
-    const after = before.map((entry) => entry.employee_id === demoGap.employee_id && entry.date === demoGap.date
+    const hasLeave = config.leaves.some((leave) => leave.employee_id === targetEmployeeId && leave.status === "APPROVED" && leave.date_from <= day && leave.date_to >= day);
+    const leave: Leave = { employee_id: targetEmployeeId, date_from: day, date_to: day, type: "PLANNED", status: "APPROVED" };
+    const nextConfig: EngineConfig = hasLeave ? config : { ...config, leaves: [...config.leaves, leave] };
+    const after = before.map((entry) => entry.employee_id === targetEmployeeId && entry.date === day
       ? { ...entry, status: "LEAVE" as const, source: "MANUAL" as const }
       : entry);
     setBusy(true);
@@ -629,18 +659,49 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setIssues(nextIssues);
       const errors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
       setMetrics(nextMetrics);
-      log("what-if", `${demoGap.employee_name} leave on ${demoGap.date}.`);
-      const owner = config.employees.find((employee) => employee.id === demoGap.employee_id);
-      const lead = pods.find((pod) => pod.id === owner?.pod_id)?.lead_employee_id;
-      await pushNotices("coverage_gap", { pod_lead_id: lead, message: `${demoGap.note} Hard errors: ${errors}.` });
-      if (forked) await pushNotices("published_changed", { before, after, employees: config.employees, pods });
-      setEmployeeId(demoGap.employee_id);
-      setToast(`What-if leave opened ${errors} hard error(s) on ${demoGap.date}.`);
+      setScenarioApplied(true);
+      log("what-if", `${target.name} absence on ${day}${forked ? " (published roster copied to draft)" : ""}.`);
+      setEmployeeId(targetEmployeeId);
+      setToast(`Applied ${target.name}'s absence on ${day}; validator reports ${errors} hard error(s).`);
     } catch (reason) {
+      const baseline = scenarioBaseline.current;
+      if (baseline) {
+        setConfig(baseline.config);
+        setEntries(baseline.entries);
+        setIssues(baseline.issues);
+        setMetrics(baseline.metrics);
+        setVersion(baseline.version);
+        setStatus(baseline.status);
+        setDecisions(baseline.decisions);
+        setVersions(baseline.versions);
+      }
+      scenarioBaseline.current = null;
+      setScenarioApplied(false);
       setToast(reason instanceof Error ? reason.message : "What-if failed.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function resetScenario() {
+    if (role !== "OPS_MANAGER" || !demoMode) {
+      setToast("Reset is available to the Ops Manager when DEMO_MODE is enabled.");
+      return;
+    }
+    const baseline = scenarioBaseline.current;
+    if (!baseline) return;
+    setConfig(baseline.config);
+    setEntries(baseline.entries);
+    setIssues(baseline.issues);
+    setMetrics(baseline.metrics);
+    setVersion(baseline.version);
+    setStatus(baseline.status);
+    setDecisions(baseline.decisions);
+    setVersions(baseline.versions);
+    scenarioBaseline.current = null;
+    setScenarioApplied(false);
+    log("what-if-reset", "Restored the roster snapshot from before the demo scenario.");
+    setToast("Demo scenario reset to the saved pre-scenario roster.");
   }
 
   function updateConfig(recipe: (current: EngineConfig, currentBrands: Brand[]) => { config: EngineConfig; brands: Brand[] }, message: string) {
@@ -831,9 +892,9 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }
 
   const value: RosterApi = {
-    ready, busy, persistenceStatus, authEnabled, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, issues, metrics, trace, demoGap,
+    ready, busy, persistenceStatus, authEnabled, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, setMonth, restoreVersion, dismissToast: () => setToast(""),
-    generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, runWhatIf, updateConfig, updatePods, regenerateSetup,
+    generate, comparePlans, usePlan, validateEntries, editCell, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup,
     decideLeave, requestLeave, submitForApproval, reviewPod, publish, visibleNotices, actor,
     markAllRead: () => setReadNoticeIds(visibleNotices.filter((notice) => !notice.read).map((notice) => notice.id)),
     markRead: (id: string) => setReadNoticeIds([id])

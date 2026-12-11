@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from .demo import DEMO_GAP, create_demo_data
+from .demo import create_demo_data
 from .generate import generate_roster
+from .scenarios import find_scenarios
 
 
 def demo_json() -> dict[str, object]:
     config, brands, pods = create_demo_data()
     generated = generate_roster(config)
+    demo_gap = find_scenarios(config, generated["entries"])["single_owner_sunday"]
     return {
         "month": config.month,
         "brands": brands,
         "pods": pods,
         "config": asdict(config),
-        "demo_gap": DEMO_GAP,
+        "demo_gap": demo_gap,
         "generated": {
             "entries": [asdict(entry) for entry in generated["entries"]],
             "issues": [asdict(issue) for issue in generated["unresolved_issues"]],

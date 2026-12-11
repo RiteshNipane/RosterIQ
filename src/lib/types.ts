@@ -153,6 +153,17 @@ export type VersionSnapshot = {
   savedAt: string;
 };
 
+export type DemoScenarioBaseline = {
+  config: EngineConfig;
+  entries: Entry[];
+  issues: Issue[];
+  metrics: Metrics;
+  version: number;
+  status: RosterStatus;
+  decisions: PodDecision[];
+  versions: VersionSnapshot[];
+};
+
 export type PodDecision = { pod_id: string; status: "PENDING" | "APPROVED" | "REJECTED"; comment: string };
 export type PlanComparison = {
   winner: string;
@@ -180,6 +191,7 @@ export type WorkspaceSnapshot = Pick<DemoPayload, "month" | "brands" | "pods" | 
   changelog: ChangeLogItem[];
   notices: Notice[];
   decisions: PodDecision[];
+  demo_scenario_baseline?: DemoScenarioBaseline;
 };
 
 export type PersistenceStatus = "CONNECTING" | "SAVED" | "DEMO_ONLY" | "SAVING" | "ERROR";
