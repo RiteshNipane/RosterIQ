@@ -70,6 +70,8 @@ Browser (Next.js) ── HTTP/JSON ── Python engine server
 
 The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 January entries. Twenty of 25 brands (80%) have one primary owner. The eight trained floaters are distributed across processes and each can be counted on at most two backup processes per date. The generated January 2027 draft reports 100% required coverage and zero hard errors. Warnings summarize preference trade-offs, process-level low slack, weekend fairness, and comp-off liabilities. Daily required-versus-working staffing counts are available in the coverage view, so managers can inspect exact dates behind a low-slack summary. The roster status chart breaks down work, weekly off, holiday, leave, and comp-off entries.
 
+**Preference KPI:** `preference_satisfaction = honoured preferred weekly offs / eligible preferred-off weeks`, rounded to a whole percent. An employee-week is eligible when at least one configured preferred weekday falls in the selected month and can be scheduled as a weekly off; weeks where all matching dates are fixed by approved leave, a non-working holiday, or a lock are excluded and shown with a reason. Avoid weekdays are separate soft preferences and are not part of this KPI. Coverage is mandatory; preferences are soft and yield when a brand would be uncovered.
+
 | Brief requirement | Review | Evidence and remaining gap |
 |---|---|---|
 | Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; 42 unit tests; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |
@@ -122,7 +124,7 @@ The workspace JSON is the source of truth for `Brand`, `Process`, `Assignment`, 
 
 **How does your system generate a roster and determine whether it satisfies the required constraints?**
 
-`engine/generate.py` places fixed leave, comp-off, and holiday statuses, greedily scores weekly-off candidates, repairs coverage gaps, then runs bounded fairness improvements. The pure `validate()` function in `engine/validate.py` is separate and is used after generation, edits, resolutions, and at the publish gate. Hard rules become errors; preferences and fairness are warnings or weighted scores, and the health metrics report coverage, errors, fairness, and preference satisfaction. The greedy solver is deterministic and explainable, but it is not a global optimizer.
+`engine/generate.py` places fixed leave, comp-off, and holiday statuses, greedily scores weekly-off candidates, repairs coverage gaps, then runs bounded fairness and preference improvements. The preference KPI is honoured preferred weekly offs divided by eligible employee-weeks with a preferred weekday available; avoid weekdays remain separate soft constraints. The preference pass accepts only deterministic within-week moves that add no hard error and keep fairness within an eight-point drop cap. The pure `validate()` function in `engine/validate.py` is separate and is used after generation, edits, resolutions, and at the publish gate. Hard rules become errors; preferences and fairness are warnings or weighted scores, and the health metrics report coverage, errors, fairness, and preference satisfaction. The greedy solver is deterministic and explainable, but it is not a global optimizer.
 
 **How did you handle the difference between single-resource brands and brands with multiple employees?**
 

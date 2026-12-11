@@ -109,6 +109,18 @@ class Issue:
     process_id: str | None = None
 
 
+@dataclass(frozen=True)
+class PreferenceOutcome:
+    employee_id: str
+    employee_name: str
+    week_start: str
+    preferred_weekdays: list[int]
+    preferred_dates: list[str]
+    opportunity: bool
+    honored: bool
+    reason: str
+
+
 @dataclass
 class Metrics:
     coverage_pct: int
@@ -120,6 +132,9 @@ class Metrics:
     sunday_duty_counts: dict[str, int]
     holiday_duty_counts: dict[str, int]
     comp_offs_owed: int = 0
+    preferred_offs_honored: int = 0
+    preference_opportunities: int = 0
+    preference_outcomes: list[PreferenceOutcome] = field(default_factory=list)
 
 
 def _get(row: Mapping[str, object], snake: str, camel: str | None = None, default: object = None) -> object:

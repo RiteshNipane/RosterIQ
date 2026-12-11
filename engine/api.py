@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .compare import compare_plans
 from .demo import create_demo_data
-from .generate import generate_roster
+from .generate import calculate_metrics, generate_roster
 from .regenerate import regenerate
 from .resolution import apply_resolution, suggest_resolutions
 from .types import config_from_dict, entry_from_dict, Issue
@@ -60,6 +60,17 @@ def validate_roster(request: RosterRequest) -> dict[str, object]:
     history = [entry_from_dict(item) for item in request.history_entries]
     issues = validate([entry_from_dict(item) for item in request.entries], config_from_dict(request.config), history_entries=history)
     return {"issues": [asdict(issue) for issue in issues]}
+
+
+@app.post("/roster/metrics")
+def roster_metrics(request: RosterRequest) -> dict[str, object]:
+    history = [entry_from_dict(item) for item in request.history_entries]
+    metrics = calculate_metrics(
+        [entry_from_dict(item) for item in request.entries],
+        config_from_dict(request.config),
+        history_entries=history,
+    )
+    return {"metrics": asdict(metrics)}
 
 
 @app.post("/roster/resolve")

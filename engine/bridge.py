@@ -7,7 +7,7 @@ from typing import Any
 
 from .cli import demo_json
 from .compare import compare_plans
-from .generate import generate_roster
+from .generate import calculate_metrics, generate_roster
 from .regenerate import regenerate
 from .resolution import Candidate, apply_resolution, suggest_resolutions
 from .validate import EngineIndex, effective_working_by_day
@@ -63,6 +63,10 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             fairness_weight=float(payload.get("fairness_weight", 1)),
             history_entries=history,
         ))
+    if op == "metrics":
+        config = config_from_dict(payload["config"])
+        entries = [entry_from_dict(row) for row in payload.get("entries", [])]
+        return {"metrics": _plain(calculate_metrics(entries, config, history_entries=history))}
     if op == "coverage":
         config = config_from_dict(payload["config"])
         entries = [entry_from_dict(row) for row in payload.get("entries", [])]

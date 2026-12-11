@@ -3,8 +3,9 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from engine.calendar import is_required, required_staff
+from engine.compare import compare_plans
 from engine.demo import create_demo_data
-from engine.generate import generate_roster
+from engine.generate import _improve_preferred_weekly_offs, calculate_metrics, generate_roster
 from engine.regenerate import regenerate
 from engine.resolution import apply_resolution, suggest_resolutions
 from engine.types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Issue, Leave, Preference, Process, RosterEntry
@@ -205,6 +206,57 @@ class GenerationTests(unittest.TestCase):
     def test_infeasible_generation_returns_errors(self) -> None:
         result = generate_roster(config())
         self.assertTrue(any(issue.severity == "ERROR" for issue in result["unresolved_issues"]))
+
+    def test_preference_outcomes_are_deterministic_and_weekly(self) -> None:
+        cfg = config(
+            processes=[proc(calendar_type="SUNDAYS_AND_HOLIDAYS_OFF")],
+            preferences=[Preference("e1", [6], [0])],
+        )
+        first = generate_roster(cfg)
+        second = generate_roster(cfg)
+        self.assertEqual(first["metrics"].preference_outcomes, second["metrics"].preference_outcomes)
+        self.assertTrue(all(outcome.week_start and outcome.reason for outcome in first["metrics"].preference_outcomes))
+        self.assertTrue(all(outcome.preferred_weekdays == [6] for outcome in first["metrics"].preference_outcomes))
+
+    def test_preference_metric_counts_preferred_off_weeks_not_avoid_days(self) -> None:
+        cfg = config(
+            processes=[proc(calendar_type="SUNDAYS_AND_HOLIDAYS_OFF")],
+            preferences=[Preference("e1", [6], [0])],
+        )
+        idx = EngineIndex(cfg)
+        entries = [
+            RosterEntry("e1", day, "WEEKLY_OFF" if idx.weekdays[day] == 6 else "WORK")
+            for day in idx.dates
+        ]
+        metrics = calculate_metrics(entries, cfg, index=idx)
+        self.assertEqual(metrics.preference_opportunities, 4)
+        self.assertEqual(metrics.preferred_offs_honored, 4)
+        self.assertEqual(metrics.preference_satisfaction_pct, 100)
+
+    def test_preference_improvement_never_adds_hard_errors(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        baseline = generate_roster(cfg, preference_weight=0, fairness_weight=0)["entries"]
+        entries = {(entry.employee_id, entry.date): entry for entry in baseline}
+        before = {
+            (issue.code, issue.date, issue.process_id, issue.employee_id)
+            for issue in validate(baseline, cfg) if issue.severity == "ERROR"
+        }
+        _improve_preferred_weekly_offs(
+            entries, cfg, EngineIndex(cfg), [], preference_weight=2, fairness_weight=0.5,
+        )
+        after = {
+            (issue.code, issue.date, issue.process_id, issue.employee_id)
+            for issue in validate(list(entries.values()), cfg) if issue.severity == "ERROR"
+        }
+        self.assertLessEqual(after, before)
+
+    def test_preference_first_is_not_worse_than_fairness_first_on_seed(self) -> None:
+        cfg, _brands, _pods = create_demo_data()
+        plans = compare_plans(cfg)
+        self.assertGreaterEqual(
+            plans["preference_first"]["metrics"].preference_satisfaction_pct,
+            plans["fairness_first"]["metrics"].preference_satisfaction_pct,
+        )
 
     def test_resolution_prefers_process_backup(self) -> None:
         cfg = config(employees=[person(), person("e2")], assignments=[Assignment("e1", "p1", "PRIMARY"), Assignment("e2", "p1", "BACKUP")])

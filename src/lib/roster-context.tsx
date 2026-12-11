@@ -292,6 +292,22 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
             // Keep the saved roster available if the one-time draft regeneration is temporarily unavailable.
           }
         }
+        if (session.enabled && session.authenticated && session.role === "OPS_MANAGER"
+          && !Array.isArray(snapshot.metrics.preference_outcomes)) {
+          try {
+            const savedSnapshot = snapshot;
+            const previousMonth = previousMonthOf(savedSnapshot.config.month);
+            const measured = await callEngine<{ metrics: Metrics }>({
+              op: "metrics",
+              config: savedSnapshot.config,
+              entries: savedSnapshot.entries,
+              history_entries: savedSnapshot.versions.find((item) => item.month === previousMonth)?.entries ?? []
+            });
+            snapshot = { ...savedSnapshot, metrics: measured.metrics };
+          } catch {
+            // Keep the saved roster usable if metrics refresh is temporarily unavailable.
+          }
+        }
         setBrands(snapshot.brands);
         setPods(snapshot.pods);
         setConfig(snapshot.config);
@@ -396,6 +412,16 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     return result.issues;
   }
 
+  async function measureRoster(nextEntries: Entry[], nextConfig = config!) {
+    const result = await callEngine<{ metrics: Metrics }>({
+      op: "metrics",
+      config: nextConfig,
+      entries: nextEntries,
+      history_entries: boundaryHistory(nextConfig.month)
+    });
+    return result.metrics;
+  }
+
   async function generate(weights?: { preference: number; fairness: number }) {
     if (!config) return;
     setBusy(true);
@@ -467,12 +493,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     const restoredConfig = snapshot.config ?? { ...config, month: snapshot.month ?? config.month };
     setBusy(true);
     try {
-      const restoredIssues = await validateEntries(snapshot.entries, restoredConfig);
-      const restoredMetrics = {
-        ...snapshot.metrics,
-        error_count: restoredIssues.filter((issue) => issue.severity === "ERROR").length,
-        warning_count: restoredIssues.filter((issue) => issue.severity === "WARNING").length
-      };
+      const [restoredIssues, restoredMetrics] = await Promise.all([
+        validateEntries(snapshot.entries, restoredConfig),
+        measureRoster(snapshot.entries, restoredConfig)
+      ]);
       if (metrics) {
         setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
       }
@@ -534,12 +558,12 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       : entry);
     setBusy(true);
     try {
-      const nextIssues = await validateEntries(after);
+      const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after), measureRoster(after)]);
       const beforeErrors = issues.filter((issue) => issue.severity === "ERROR").length;
       const afterErrors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
       setEntries(after);
       setIssues(nextIssues);
-      if (metrics) setMetrics({ ...metrics, error_count: afterErrors, warning_count: nextIssues.filter((issue) => issue.severity === "WARNING").length });
+      setMetrics(nextMetrics);
       log("edit-cell", `${targetEmployee} ${date}: ${existing?.status ?? "none"} -> ${nextStatus}`);
       if (forked) await pushNotices("published_changed", { before, after, employees: config.employees, pods });
       if (afterErrors > beforeErrors) {
@@ -568,10 +592,11 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     setBusy(true);
     try {
       const result = await callEngine<{ entries: Entry[]; issues: Issue[] }>({ op: "apply", config, entries: before, issue, candidate });
+      const nextMetrics = await measureRoster(result.entries);
       setEntries(result.entries);
       setIssues(result.issues);
       const errors = result.issues.filter((item) => item.severity === "ERROR").length;
-      if (metrics) setMetrics({ ...metrics, error_count: errors, warning_count: result.issues.filter((item) => item.severity === "WARNING").length });
+      setMetrics(nextMetrics);
       log("apply-resolution", `${candidate.employee_name} ${candidate.action} on ${issue.date} for ${issue.code}.`);
       if (forked) await pushNotices("published_changed", { before, after: result.entries, employees: config.employees, pods });
       if (candidate.action === "SWAP_WEEKLY_OFF") {
@@ -596,12 +621,12 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       : entry);
     setBusy(true);
     try {
-      const nextIssues = await validateEntries(after, nextConfig);
+      const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after, nextConfig), measureRoster(after, nextConfig)]);
       setConfig(nextConfig);
       setEntries(after);
       setIssues(nextIssues);
       const errors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
-      if (metrics) setMetrics({ ...metrics, error_count: errors, warning_count: nextIssues.filter((issue) => issue.severity === "WARNING").length });
+      setMetrics(nextMetrics);
       log("what-if", `${demoGap.employee_name} leave on ${demoGap.date}.`);
       const owner = config.employees.find((employee) => employee.id === demoGap.employee_id);
       const lead = pods.find((pod) => pod.id === owner?.pod_id)?.lead_employee_id;

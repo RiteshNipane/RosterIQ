@@ -1,5 +1,20 @@
 # RosterIQ v2 — Phase 0 diagnosis
 
+## Phase 1 remeasurement
+
+The preference KPI now measures honoured preferred weekly offs divided by eligible employee-weeks. It excludes a week only when no preferred date in that month can be scheduled as a weekly off (for example, all matching dates are fixed by approved leave, a non-working holiday, or a lock). Avoid weekdays remain separate soft rules. These results supersede the original daily-check percentages below; they are not directly comparable because the definition changed.
+
+| Month / plan | Honoured | Eligible weeks | Preference satisfaction | Fairness | Hard errors |
+|---|---:|---:|---:|---:|---:|
+| January 2027 · fairness first | 14 | 43 | 33% | 64/100 | 1 |
+| January 2027 · preference first | 28 | 43 | 65% | 76/100 | 0 |
+| February 2027 · fairness first | 20 | 40 | 50% | 100/100 | 0 |
+| February 2027 · preference first | 20 | 40 | 50% | 100/100 | 0 |
+
+The January fairness-first plan starts the preference pass with one hard error when generated at those weights; the pass preserves that same hard-error set and does not add one. The default January seed generation still passes the existing zero-hard-error test. The bounded preference pass accepts within-week off-day moves only when they add no hard issue and keep the final fairness score within eight points of its pre-pass value. Preference-first is deterministic and is never lower than fairness-first on the seeded January comparison.
+
+Misses remaining after the new pass are explained per employee and week. For example, January preference-first misses are mostly consecutive-day limits (7), fairness trade-offs (7), and a coverage-required date (1). The February plans each show 15 consecutive-day limits and 5 fairness trade-offs. This evidence supports both findings: the prior KPI was blurred by its daily-check definition, and the greedy generator had safe within-week moves that the new pass now finds.
+
 ## Baseline
 
 - `npm install`: completed; 409 packages audited, with 7 reported vulnerabilities (1 moderate, 6 high). No audit fixes were applied during baseline.

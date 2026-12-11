@@ -87,6 +87,50 @@ export function Workspace() {
   const podEmployees = config.employees.filter((employee) => employee.pod_id === (focusEmployee?.pod_id ?? roster.podId));
   const duty = (employeeId: string) => (roster.metrics?.sunday_duty_counts[employeeId] ?? 0) + (roster.metrics?.holiday_duty_counts[employeeId] ?? 0);
   const maxDuty = Math.max(1, ...podEmployees.map((employee) => duty(employee.id)));
+  const preferenceRows = useMemo(() => {
+    const outcomes = roster.metrics?.preference_outcomes ?? [];
+    const names = new Map(config.employees.map((employee) => [employee.id, employee.name]));
+    const weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const reasonNames: Record<string, string> = {
+      COVERAGE_REQUIRED: "Coverage required",
+      SOLE_OWNER_365_DAY: "Only owner needed on a 365-day process",
+      FLOATER_CAP_REACHED: "Floater backup cap reached",
+      FAIRNESS_TRADEOFF: "Fairness trade-off",
+      WEEKLY_OFF_ALREADY_FIXED_BY_HOLIDAY_OR_LEAVE: "Preferred date fixed by holiday or leave",
+      MAX_CONSECUTIVE_DAYS: "Would exceed consecutive-day limit",
+      MANUAL_LOCKED: "Relevant dates are locked",
+      NO_WEEKLY_OFF_AVAILABLE: "No movable weekly off that week",
+      NO_PREFERENCE_OPPORTUNITY: "No preferred weekday in this partial week",
+      NO_PREFERENCE: "No preferred weekday configured"
+    };
+    const grouped = new Map<string, typeof outcomes>();
+    for (const outcome of outcomes) {
+      if (outcome.reason === "NO_PREFERENCE" || outcome.preferred_weekdays.length === 0) continue;
+      grouped.set(outcome.employee_id, [...(grouped.get(outcome.employee_id) ?? []), outcome]);
+    }
+    return Array.from(grouped.entries()).map(([employeeId, employeeOutcomes]) => {
+      const eligible = employeeOutcomes.filter((outcome) => outcome.opportunity);
+      const honored = eligible.filter((outcome) => outcome.honored).length;
+      const missed = eligible.filter((outcome) => !outcome.honored);
+      const reasonCounts = new Map<string, number>();
+      for (const outcome of missed) reasonCounts.set(outcome.reason, (reasonCounts.get(outcome.reason) ?? 0) + 1);
+      const topReason = Array.from(reasonCounts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]
+        ?? (eligible.length ? "HONORED" : employeeOutcomes.find((outcome) => !outcome.opportunity)?.reason ?? "NO_PREFERENCE_OPPORTUNITY");
+      const weekdays = employeeOutcomes[0]?.preferred_weekdays ?? [];
+      return {
+        employeeId,
+        name: names.get(employeeId) ?? employeeOutcomes[0]?.employee_name ?? employeeId,
+        preference: weekdays.map((weekday) => weekdayNames[weekday] ?? String(weekday)).join(", "),
+        honored,
+        opportunities: eligible.length,
+        topReason: topReason === "HONORED" ? "All eligible weeks honoured" : reasonNames[topReason] ?? topReason.replace(/_/g, " ").toLowerCase()
+      };
+    }).sort((a, b) => {
+      if (!a.opportunities) return b.opportunities ? 1 : a.name.localeCompare(b.name);
+      if (!b.opportunities) return -1;
+      return a.honored / a.opportunities - b.honored / b.opportunities || a.name.localeCompare(b.name);
+    });
+  }, [config.employees, roster.metrics?.preference_outcomes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,6 +199,26 @@ export function Workspace() {
           ["Preferences", roster.metrics ? `${roster.metrics.preference_satisfaction_pct}%` : "—"]
         ].map(([label, value]) => <article key={label} className="rounded-2xl border border-emerald-950/10 bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>)}
       </div>
+
+      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="preference-explanation-title">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="preference-explanation-title" className="font-semibold">Why preferences are {roster.metrics?.preference_satisfaction_pct ?? 0}%</h3>
+          <p className="text-xs text-slate-500">{roster.metrics?.preferred_offs_honored ?? 0} honoured / {roster.metrics?.preference_opportunities ?? 0} eligible weeks</p>
+        </div>
+        <p className="mt-2 text-sm text-slate-600">Coverage is mandatory; preferences are soft and yield when a brand would be uncovered.</p>
+        <p className="mt-1 text-xs text-slate-500">The KPI is honoured preferred weekly offs ÷ eligible preferred-off weeks. Weeks with no available preferred date because of approved leave, a holiday, or a lock are excluded. Avoid weekdays are tracked separately.</p>
+        {preferenceRows.length ? <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[620px] text-left text-sm">
+            <thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="py-2 pr-3">Employee</th><th className="py-2 pr-3">Preferred off</th><th className="py-2 pr-3">Honoured weeks</th><th className="py-2">Top reason when missed</th></tr></thead>
+            <tbody>{preferenceRows.map((row) => <tr key={row.employeeId} className="border-t border-emerald-950/10"><th scope="row" className="py-2 pr-3 font-medium">{row.name}</th><td className="py-2 pr-3">{row.preference}</td><td className="py-2 pr-3">{row.opportunities ? `${row.honored} of ${row.opportunities}` : "No eligible weeks"}</td><td className="py-2">{row.topReason}</td></tr>)}</tbody>
+          </table>
+        </div> : config.preferences.some((preference) => preference.preferred_off_weekdays.length > 0)
+          && !Array.isArray(roster.metrics?.preference_outcomes)
+          ? <p className="mt-3 text-sm text-slate-500">Preference explanations are not saved with this roster version yet. Regenerate the roster to refresh them.</p>
+          : config.preferences.some((preference) => preference.preferred_off_weekdays.length > 0)
+            ? <p className="mt-3 text-sm text-slate-500">No active employee has an eligible preferred-off week in this roster.</p>
+            : <p className="mt-3 text-sm text-slate-500">No preferred weekly-off days are configured for active employees.</p>}
+      </section>
 
       <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="roster-status-mix-title">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

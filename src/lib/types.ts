@@ -32,6 +32,20 @@ export type Metrics = {
   sunday_duty_counts: Record<string, number>;
   holiday_duty_counts: Record<string, number>;
   comp_offs_owed: number;
+  preferred_offs_honored?: number;
+  preference_opportunities?: number;
+  preference_outcomes?: PreferenceOutcome[];
+};
+
+export type PreferenceOutcome = {
+  employee_id: string;
+  employee_name: string;
+  week_start: string;
+  preferred_weekdays: number[];
+  preferred_dates: string[];
+  opportunity: boolean;
+  honored: boolean;
+  reason: string;
 };
 
 export type CoverageCell = {

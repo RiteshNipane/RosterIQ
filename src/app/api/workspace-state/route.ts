@@ -33,6 +33,18 @@ function projectWorkspace(value: unknown, role: string, employeeId: string) {
     for (const key of ["weekly_off_counts", "sunday_duty_counts", "holiday_duty_counts"]) {
       if (isRecord(copy[key])) copy[key] = Object.fromEntries(Object.entries(copy[key]).filter(([id]) => visibleIds.has(id)));
     }
+    if (Array.isArray(copy.preference_outcomes)) {
+      const preferenceOutcomes = copy.preference_outcomes.filter((outcome) =>
+        isRecord(outcome) && visibleIds.has(String(outcome.employee_id))
+      );
+      copy.preference_outcomes = preferenceOutcomes;
+      const outcomes = preferenceOutcomes.filter(isRecord);
+      const eligible = outcomes.filter((outcome) => outcome.opportunity === true);
+      const honored = eligible.filter((outcome) => outcome.honored === true).length;
+      copy.preferred_offs_honored = honored;
+      copy.preference_opportunities = eligible.length;
+      copy.preference_satisfaction_pct = eligible.length ? Math.round((honored * 100) / eligible.length) : 100;
+    }
     return copy;
   };
   const visibleIssues = Array.isArray(state.issues) ? state.issues.filter((issue) => isRecord(issue)

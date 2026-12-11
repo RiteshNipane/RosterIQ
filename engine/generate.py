@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, timedelta
-from .types import EngineConfig, Metrics, RosterEntry
+from .types import EngineConfig, Issue, Metrics, PreferenceOutcome, RosterEntry
 from .validate import EngineIndex, effective_working_by_day, validate
+
+MAX_PREFERENCE_FAIRNESS_DROP = 8
+MAX_PREFERENCE_IMPROVEMENT_MOVES = 80
 
 
 def _key(employee_id: str, day: str) -> tuple[str, str]:
@@ -95,52 +98,62 @@ def calculate_metrics(
             if day in emp_hols and (entry := rows.get((employee.id, day))) and entry.status == "WORK"
         )
 
-    pods = sorted({emp.pod_id for emp in config.employees if emp.active and emp.pod_id})
-    spreads: list[int] = []
-    for pod_id in pods:
-        eligible = [
-            emp.id
-            for emp in config.employees
-            if emp.active and emp.pod_id == pod_id and _eligible_sunday_holiday(idx, emp.id)
-        ]
-        if len(eligible) >= 2:
-            combined = [sundays[eid] + holidays[eid] for eid in eligible]
-            spreads.append(max(combined) - min(combined))
-    if not spreads:
-        eligible_all = [emp.id for emp in config.employees if emp.active and _eligible_sunday_holiday(idx, emp.id)]
-        if len(eligible_all) >= 2:
-            combined = [sundays[eid] + holidays[eid] for eid in eligible_all]
-            spreads.append(max(combined) - min(combined))
-    max_spread = max(spreads) if spreads else 0
-    fairness = max(0, 100 - max_spread * 12)
-
-    checks = matches = 0
-    for preference in config.preferences:
-        pref_off = set(preference.preferred_off_weekdays)
-        avoid = set(preference.avoid_weekdays)
-        for day in idx.dates:
-            weekday = idx.weekdays[day]
-            should_off = weekday in pref_off
-            should_avoid = weekday in avoid
-            if should_off or should_avoid:
-                checks += 1
-                entry = rows.get((preference.employee_id, day))
-                matches += int(
-                    (should_off and entry is not None and entry.status == "WEEKLY_OFF")
-                    or (should_avoid and (entry is None or entry.status != "WORK"))
-                )
+    fairness = _fairness_score(rows, config, idx)
+    outcomes = _preference_outcomes(entries, config, idx)
+    opportunities = sum(outcome.opportunity for outcome in outcomes)
+    honored = sum(outcome.opportunity and outcome.honored for outcome in outcomes)
 
     return Metrics(
         coverage_pct=100 if not required_count else round(met_count * 100 / required_count),
         error_count=sum(issue.severity == "ERROR" for issue in issues),
         warning_count=sum(issue.severity == "WARNING" for issue in issues),
         fairness_score=fairness,
-        preference_satisfaction_pct=100 if not checks else round(matches * 100 / checks),
+        preference_satisfaction_pct=100 if not opportunities else round(honored * 100 / opportunities),
         weekly_off_counts=weekly_offs,
         sunday_duty_counts=sundays,
         holiday_duty_counts=holidays,
         comp_offs_owed=sum(issue.code == "COMPOFF_OWED" for issue in issues),
+        preferred_offs_honored=honored,
+        preference_opportunities=opportunities,
+        preference_outcomes=outcomes,
     )
+
+
+def _fairness_score(rows: dict[tuple[str, str], RosterEntry], config: EngineConfig, idx: EngineIndex) -> int:
+    sundays = {
+        employee.id: sum(
+            1 for day in idx.dates
+            if idx.weekdays[day] == 6
+            and (entry := rows.get((employee.id, day))) is not None
+            and entry.status == "WORK"
+        )
+        for employee in config.employees
+    }
+    holidays = {
+        employee.id: sum(
+            1 for day in idx.emp_holiday_days.get(employee.id, set())
+            if (entry := rows.get((employee.id, day))) is not None and entry.status == "WORK"
+        )
+        for employee in config.employees
+    }
+    spreads: list[int] = []
+    for pod_id in sorted({employee.pod_id for employee in config.employees if employee.active and employee.pod_id}):
+        eligible = [
+            employee.id for employee in config.employees
+            if employee.active and employee.pod_id == pod_id and _eligible_sunday_holiday(idx, employee.id)
+        ]
+        if len(eligible) >= 2:
+            combined = [sundays[employee_id] + holidays[employee_id] for employee_id in eligible]
+            spreads.append(max(combined) - min(combined))
+    if not spreads:
+        eligible_all = [
+            employee.id for employee in config.employees
+            if employee.active and _eligible_sunday_holiday(idx, employee.id)
+        ]
+        if len(eligible_all) >= 2:
+            combined = [sundays[employee_id] + holidays[employee_id] for employee_id in eligible_all]
+            spreads.append(max(combined) - min(combined))
+    return max(0, 100 - (max(spreads) if spreads else 0) * 12)
 
 
 def _max_streak_if_off(
@@ -175,6 +188,249 @@ def _respects_consecutive(
         else:
             streak = 0
     return True
+
+
+def _hard_issue_keys(issues: list[Issue]) -> set[tuple[str, str, str | None, str | None]]:
+    return {
+        (issue.code, issue.date, issue.process_id, issue.employee_id)
+        for issue in issues
+        if issue.severity == "ERROR"
+    }
+
+
+def _preference_outcomes(
+    roster: list[RosterEntry] | dict[tuple[str, str], RosterEntry],
+    config: EngineConfig,
+    idx: EngineIndex,
+    *,
+    explain: bool = True,
+) -> list[PreferenceOutcome]:
+    rows = roster if isinstance(roster, dict) else {(entry.employee_id, entry.date): entry for entry in roster}
+    prefs = {preference.employee_id: preference for preference in config.preferences}
+    outcomes: list[PreferenceOutcome] = []
+    for employee in sorted((person for person in config.employees if person.active), key=lambda person: person.id):
+        preference = prefs.get(employee.id)
+        weekdays = sorted(set(preference.preferred_off_weekdays)) if preference else []
+        for week_start, week_dates in sorted(idx.weeks.items()):
+            preferred_dates = [day for day in week_dates if idx.weekdays[day] in weekdays]
+            base = {
+                "employee_id": employee.id,
+                "employee_name": employee.name,
+                "week_start": week_start,
+                "preferred_weekdays": weekdays,
+                "preferred_dates": preferred_dates,
+            }
+            if not weekdays:
+                outcomes.append(PreferenceOutcome(**base, opportunity=False, honored=False, reason="NO_PREFERENCE"))
+                continue
+            if not preferred_dates or employee.weekly_offs_per_week <= 0:
+                outcomes.append(PreferenceOutcome(**base, opportunity=False, honored=False, reason="NO_PREFERENCE_OPPORTUNITY"))
+                continue
+
+            preferred_entries = [rows.get((employee.id, day)) for day in preferred_dates]
+            honored = any(entry is not None and entry.status == "WEEKLY_OFF" for entry in preferred_entries)
+            if honored:
+                outcomes.append(PreferenceOutcome(**base, opportunity=True, honored=True, reason="HONORED"))
+                continue
+
+            available = any(
+                entry is not None and entry.status in {"WORK", "WEEKLY_OFF"}
+                and (entry.status == "WEEKLY_OFF" or not entry.locked)
+                for entry in preferred_entries
+            )
+            if available:
+                reason = _preference_miss_reason(rows, employee.id, week_start, preferred_dates, config, idx) if explain else "PREFERENCE_VIOLATED"
+                outcomes.append(PreferenceOutcome(**base, opportunity=True, honored=False, reason=reason))
+                continue
+
+            fixed = any(entry is not None and entry.status in {"LEAVE", "HOLIDAY", "COMPOFF"} for entry in preferred_entries)
+            reason = "WEEKLY_OFF_ALREADY_FIXED_BY_HOLIDAY_OR_LEAVE" if fixed else "MANUAL_LOCKED"
+            outcomes.append(PreferenceOutcome(**base, opportunity=False, honored=False, reason=reason))
+    return outcomes
+
+
+def _preference_totals(
+    roster: list[RosterEntry] | dict[tuple[str, str], RosterEntry], config: EngineConfig, idx: EngineIndex,
+) -> tuple[int, int]:
+    outcomes = _preference_outcomes(roster, config, idx, explain=False)
+    opportunities = sum(outcome.opportunity for outcome in outcomes)
+    honored = sum(outcome.opportunity and outcome.honored for outcome in outcomes)
+    return honored, opportunities
+
+
+def _preference_miss_reason(
+    entries: dict[tuple[str, str], RosterEntry],
+    employee_id: str,
+    week_start: str,
+    preferred_dates: list[str],
+    config: EngineConfig,
+    idx: EngineIndex,
+) -> str:
+    employee = idx.people[employee_id]
+    week_dates = idx.weeks[week_start]
+    sources = [
+        day for day in week_dates
+        if (entry := entries.get((employee_id, day))) is not None
+        and entry.status == "WEEKLY_OFF" and not entry.locked
+    ]
+    targets = [
+        day for day in preferred_dates
+        if (entry := entries.get((employee_id, day))) is not None
+        and entry.status == "WORK" and not entry.locked
+    ]
+    if not sources:
+        if any(
+            (entry := entries.get((employee_id, day))) is not None
+            and entry.status in {"LEAVE", "HOLIDAY", "COMPOFF"}
+            for day in week_dates
+        ):
+            return "WEEKLY_OFF_ALREADY_FIXED_BY_HOLIDAY_OR_LEAVE"
+        return "NO_WEEKLY_OFF_AVAILABLE"
+
+    saw_streak = False
+    saw_coverage = False
+    saw_floater_cap = False
+    saw_fairness = False
+    before_fairness = _fairness_score(entries, config, idx)
+    for target in targets:
+        target_entry = entries[(employee_id, target)]
+        for source in sources:
+            source_entry = entries[(employee_id, source)]
+            entries[(employee_id, target)] = RosterEntry(employee_id, target, "WEEKLY_OFF", False, target_entry.source)
+            entries[(employee_id, source)] = RosterEntry(employee_id, source, "WORK", False, source_entry.source)
+            if not _respects_consecutive(
+                entries, employee_id, employee.max_consecutive_days, idx.dates, idx.prior_work_streak(employee_id),
+            ):
+                saw_streak = True
+            else:
+                _target_working, target_overcommitted = effective_working_by_day(list(entries.values()), idx, target)
+                _source_working, source_overcommitted = effective_working_by_day(list(entries.values()), idx, source)
+                if employee_id in source_overcommitted:
+                    saw_floater_cap = True
+                coverage_gaps = [
+                    process for process in idx.active_processes
+                    if idx.req_cache[(process.id, target)] > 0
+                    and len(_target_working[process.id]) < idx.req_cache[(process.id, target)]
+                ]
+                if coverage_gaps:
+                    saw_coverage = True
+                    for process in coverage_gaps:
+                        primary = [
+                            assignment for assignment in idx.assignments_by_proc[process.id]
+                            if assignment.role == "PRIMARY"
+                        ]
+                        if process.calendar_type == "ALL_365" and len(primary) == 1 and primary[0].employee_id == employee_id:
+                            entries[(employee_id, target)] = target_entry
+                            entries[(employee_id, source)] = source_entry
+                            return "SOLE_OWNER_365_DAY"
+                else:
+                    fairness_delta = _fairness_score(entries, config, idx) - before_fairness
+                    if fairness_delta < 0:
+                        saw_fairness = True
+                    else:
+                        entries[(employee_id, target)] = target_entry
+                        entries[(employee_id, source)] = source_entry
+                        return "FAIRNESS_TRADEOFF"
+            entries[(employee_id, target)] = target_entry
+            entries[(employee_id, source)] = source_entry
+
+    if saw_floater_cap:
+        return "FLOATER_CAP_REACHED"
+    if saw_streak:
+        return "MAX_CONSECUTIVE_DAYS"
+    if saw_fairness:
+        return "FAIRNESS_TRADEOFF"
+    if saw_coverage:
+        return "COVERAGE_REQUIRED"
+    return "COVERAGE_REQUIRED"
+
+
+def _improve_preferred_weekly_offs(
+    entries: dict[tuple[str, str], RosterEntry],
+    config: EngineConfig,
+    idx: EngineIndex,
+    trace: list[str],
+    *,
+    preference_weight: float,
+    fairness_weight: float,
+) -> int:
+    if preference_weight <= 0 or not config.preferences:
+        return 0
+
+    before_honored, before_opportunities = _preference_totals(entries, config, idx)
+    current_issues = validate(sorted(entries.values(), key=lambda entry: (entry.date, entry.employee_id)), config, index=idx)
+    current_hard = _hard_issue_keys(current_issues)
+    baseline_fairness = _fairness_score(entries, config, idx)
+    current_fairness = baseline_fairness
+    accepted = 0
+
+    for _ in range(MAX_PREFERENCE_IMPROVEMENT_MOVES):
+        moved_this_round = False
+        outcomes = _preference_outcomes(entries, config, idx, explain=False)
+        for outcome in outcomes:
+            if accepted >= MAX_PREFERENCE_IMPROVEMENT_MOVES:
+                break
+            if not outcome.opportunity or outcome.honored:
+                continue
+            proposals: list[tuple[float, int, str, str, str, str, int, set[tuple[str, str, str | None, str | None]], list[Issue]]] = []
+            employee_id = outcome.employee_id
+            for target in outcome.preferred_dates:
+                target_entry = entries.get((employee_id, target))
+                if not target_entry or target_entry.status != "WORK" or target_entry.locked:
+                    continue
+                for source in idx.weeks[outcome.week_start]:
+                    source_entry = entries.get((employee_id, source))
+                    if not source_entry or source_entry.status != "WEEKLY_OFF" or source_entry.locked:
+                        continue
+                    entries[(employee_id, target)] = RosterEntry(employee_id, target, "WEEKLY_OFF", False, target_entry.source)
+                    entries[(employee_id, source)] = RosterEntry(employee_id, source, "WORK", False, source_entry.source)
+                    employee = idx.people[employee_id]
+                    respects_streak = _respects_consecutive(
+                        entries, employee_id, employee.max_consecutive_days, idx.dates, idx.prior_work_streak(employee_id),
+                    )
+                    if respects_streak:
+                        trial_issues = validate(
+                            sorted(entries.values(), key=lambda entry: (entry.date, entry.employee_id)), config, index=idx,
+                        )
+                        trial_hard = _hard_issue_keys(trial_issues)
+                        trial_fairness = _fairness_score(entries, config, idx)
+                        if (
+                            not (trial_hard - current_hard)
+                            and trial_fairness >= baseline_fairness - MAX_PREFERENCE_FAIRNESS_DROP
+                        ):
+                            fairness_delta = trial_fairness - current_fairness
+                            weighted_value = preference_weight * 10 + fairness_weight * fairness_delta
+                            if weighted_value > 0:
+                                proposals.append((
+                                    weighted_value, fairness_delta, employee_id, outcome.week_start,
+                                    target, source, trial_fairness, trial_hard, trial_issues,
+                                ))
+                    entries[(employee_id, target)] = target_entry
+                    entries[(employee_id, source)] = source_entry
+
+            if proposals:
+                proposals.sort(key=lambda item: (-item[0], -item[1], item[2], item[3], item[4], item[5]))
+                _value, _delta, employee_id, week_start, target, source, current_fairness, current_hard, _issues = proposals[0]
+                target_entry = entries[(employee_id, target)]
+                source_entry = entries[(employee_id, source)]
+                entries[(employee_id, target)] = RosterEntry(employee_id, target, "WEEKLY_OFF", False, target_entry.source)
+                entries[(employee_id, source)] = RosterEntry(employee_id, source, "WORK", False, source_entry.source)
+                accepted += 1
+                moved_this_round = True
+                trace.append(f"Preference pass: moved {employee_id}'s weekly off from {source} to preferred day {target} (week of {week_start}).")
+        if not moved_this_round:
+            break
+        if accepted >= MAX_PREFERENCE_IMPROVEMENT_MOVES:
+            break
+
+    after_honored, after_opportunities = _preference_totals(entries, config, idx)
+    before_pct = 100 if not before_opportunities else round(before_honored * 100 / before_opportunities)
+    after_pct = 100 if not after_opportunities else round(after_honored * 100 / after_opportunities)
+    trace.append(
+        f"Preference pass: {before_pct}% ({before_honored}/{before_opportunities}) → "
+        f"{after_pct}% ({after_honored}/{after_opportunities}); {accepted} accepted move(s)."
+    )
+    return accepted
 
 
 def generate_roster(
@@ -535,6 +791,14 @@ def generate_roster(
                     break
             if not improved:
                 break
+
+    _improve_preferred_weekly_offs(
+        entries, config, idx, trace,
+        preference_weight=preference_weight,
+        fairness_weight=fairness_weight,
+    )
+    if preference_weight <= 0:
+        trace.append("Preference pass: disabled because the preference weight is zero.")
 
     roster = sorted(entries.values(), key=lambda entry: (entry.date, entry.employee_id))
     issues = validate(roster, config, index=idx)
