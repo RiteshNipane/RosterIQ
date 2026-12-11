@@ -4,7 +4,7 @@ const authRequired = process.env.VERCEL_ENV === "production" || process.env.AUTH
 
 const authConfig = {
   pages: { signIn: "/login", error: "/login" },
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", maxAge: 8 * 60 * 60 },
   providers: [],
   callbacks: {
     authorized({ auth, request }) {

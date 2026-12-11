@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { signOut } from "next-auth/react";
 import type { ReactNode } from "react";
 import { useRoster } from "@/lib/roster-context";
 
@@ -57,6 +58,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <option value="EMPLOYEE">Employee</option>
             </select>}
             {roster.authEnabled && <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.actor}</span>}
+            {roster.authEnabled && <button type="button" onClick={() => void signOut({ redirectTo: "/login" })} className="rounded-lg border border-emerald-800 bg-emerald-800 px-3 py-2 font-semibold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2">Sign out</button>}
             {!roster.authEnabled && roster.role === "POD_LEAD" && <select aria-label="Pod" value={roster.podId} onChange={(event) => roster.setPodId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select>}
             {!roster.authEnabled && roster.role === "EMPLOYEE" && <select aria-label="Employee" value={roster.employeeId} onChange={(event) => roster.setEmployeeId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">{roster.config?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select>}
           </div>
