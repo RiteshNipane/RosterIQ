@@ -51,6 +51,9 @@ export function Workspace() {
   const [coverageRows, setCoverageRows] = useState<CoverageCell[]>([]);
   const [coverageLoading, setCoverageLoading] = useState(true);
   const [coverageError, setCoverageError] = useState("");
+  const [fairnessPodId, setFairnessPodId] = useState(roster.podId);
+  const [warningFilter, setWarningFilter] = useState<string | null>(null);
+  const [showLowSlack, setShowLowSlack] = useState(false);
 
   const config = roster.config!;
   const canManageRoster = roster.role === "OPS_MANAGER";
@@ -82,11 +85,29 @@ export function Workspace() {
   );
   const errors = visibleIssues.filter((issue) => issue.severity === "ERROR");
   const warnings = visibleIssues.filter((issue) => issue.severity === "WARNING");
+  const warningCounts = Array.from(warnings.reduce((counts, issue) => counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1), new Map<string, number>()).entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  const displayedWarnings = warnings.filter((issue) => (!warningFilter || issue.code === warningFilter) && (showLowSlack || issue.code !== "LOW_SLACK"));
+  const displayedIssues = [...errors, ...displayedWarnings];
   const selectedEntry = selected ? entryMap.get(`${selected.employeeId}|${selected.date}`) : undefined;
   const focusEmployee = config.employees.find((employee) => employee.id === roster.employeeId);
-  const podEmployees = config.employees.filter((employee) => employee.pod_id === (focusEmployee?.pod_id ?? roster.podId));
-  const duty = (employeeId: string) => (roster.metrics?.sunday_duty_counts[employeeId] ?? 0) + (roster.metrics?.holiday_duty_counts[employeeId] ?? 0);
-  const maxDuty = Math.max(1, ...podEmployees.map((employee) => duty(employee.id)));
+  const defaultFairnessPodId = view === "pod" ? roster.podId : focusEmployee?.pod_id ?? roster.podId;
+  const selectedFairnessPodId = view === "pod" ? roster.podId : fairnessPodId;
+  const selectedFairnessPod = roster.pods.find((pod) => pod.id === selectedFairnessPodId) ?? roster.pods[0];
+  const fairnessEligibleIds = new Set(roster.metrics?.fairness_eligible_employee_ids ?? []);
+  const fairnessDuty = (employeeId: string) => roster.metrics?.sunday_holiday_duty_counts?.[employeeId] ?? 0;
+  const fairnessPodRows = roster.pods.map((pod) => {
+    const people = config.employees.filter((employee) => employee.active && employee.pod_id === pod.id);
+    return {
+      pod,
+      eligible: people.filter((employee) => fairnessEligibleIds.has(employee.id)),
+      ineligible: people.filter((employee) => !fairnessEligibleIds.has(employee.id))
+    };
+  });
+  const selectedFairnessRow = fairnessPodRows.find((row) => row.pod.id === selectedFairnessPod?.id);
+
+  useEffect(() => {
+    setFairnessPodId(defaultFairnessPodId);
+  }, [defaultFairnessPodId]);
   const preferenceRows = useMemo(() => {
     const outcomes = roster.metrics?.preference_outcomes ?? [];
     const names = new Map(config.employees.map((employee) => [employee.id, employee.name]));
@@ -284,11 +305,58 @@ export function Workspace() {
         <p className="mt-2 text-slate-600">{demoGapIsCurrentMonth ? roster.demoGap?.note : `The seeded absence scenario is in ${roster.demoGap?.date.slice(0, 7)}. Switch to that month to replay it.`}</p>
       </section>}
 
-      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4">
-        <h3 className="font-semibold">Fairness in this pod</h3>
-        <div className="mt-3 space-y-2">
-          {podEmployees.map((employee) => <div key={employee.id} className="grid grid-cols-[140px_1fr_32px] items-center gap-2 text-xs"><span>{employee.name.split(" ")[0]}</span><span className="h-2 rounded bg-emerald-100"><span className="block h-2 rounded bg-moss" style={{ width: `${(duty(employee.id) / maxDuty) * 100}%` }} /></span><span>{duty(employee.id)}</span></div>)}
+      <section className="rounded-2xl border border-emerald-950/10 bg-white p-4" aria-labelledby="fairness-title">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 id="fairness-title" className="font-semibold">Sunday and holiday duty fairness</h3>
+          {view !== "company" && roster.pods.length > 1 && <label className="flex items-center gap-2 text-sm">Pod
+            <select aria-label="Fairness pod" value={selectedFairnessPod?.id ?? ""} onChange={(event) => setFairnessPodId(event.target.value)} className="rounded-lg border border-emerald-950/10 bg-white px-2 py-1.5">
+              {roster.pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}
+            </select>
+          </label>}
         </div>
+        <details className="mt-2 rounded-lg bg-canvas px-3 py-2 text-xs text-slate-600">
+          <summary className="cursor-pointer font-medium text-ink">ⓘ How fairness is calculated</summary>
+          <p className="mt-2">Eligible employees have at least one assigned process-day requiring Sunday or applicable holiday coverage this month. Duty counts each WORK date that is a Sunday or an applicable holiday once. Fairness score = max(0, 100 − 12 × the largest within-pod (maximum duty − minimum duty)). Target: the max–min duty difference is at most 1 within a pod where coverage allows.</p>
+        </details>
+        {!Array.isArray(roster.metrics?.fairness_eligible_employee_ids) || !roster.metrics?.sunday_holiday_duty_counts
+          ? <p className="mt-3 text-sm text-slate-500">Fairness details are not available in this saved roster version yet.</p>
+          : view === "company"
+            ? <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              {fairnessPodRows.map((row) => {
+                const maxDuty = Math.max(1, ...row.eligible.map((employee) => fairnessDuty(employee.id)));
+                return <article key={row.pod.id} className="rounded-xl border border-emerald-950/10 p-3">
+                  <div className="flex items-baseline justify-between gap-2"><h4 className="font-semibold">{row.pod.name}</h4><span className="text-xs text-slate-500">{row.eligible.length} eligible</span></div>
+                  <p className="mt-1 text-xs text-slate-500">Target: max–min ≤ 1 where coverage allows</p>
+                  <div className="mt-3 space-y-2">{row.eligible.map((employee) => {
+                    const count = fairnessDuty(employee.id);
+                    return <div key={employee.id} className="grid grid-cols-[minmax(0,1fr)_70px_44px] items-center gap-2 text-xs">
+                      <span className="truncate" title={employee.name}>{employee.name}</span>
+                      <span role="meter" aria-label={`${employee.name}: ${count} Sunday or holiday duties`} aria-valuemin={0} aria-valuemax={maxDuty} aria-valuenow={count} className="h-2 overflow-hidden rounded bg-emerald-100"><span aria-hidden="true" className="block h-full rounded bg-moss" style={{ width: `${(count / maxDuty) * 100}%` }} /></span>
+                      <span className="text-right">{count} day{count === 1 ? "" : "s"}</span>
+                    </div>;
+                  })}</div>
+                  {row.ineligible.length > 0 && <details className="mt-3 border-t border-emerald-950/10 pt-2 text-xs text-slate-500"><summary className="cursor-pointer">Not eligible (processes closed on Sundays/holidays) · {row.ineligible.length}</summary><ul className="mt-2 list-disc pl-5">{row.ineligible.map((employee) => <li key={employee.id}>{employee.name}</li>)}</ul></details>}
+                  {!row.eligible.length && !row.ineligible.length && <p className="mt-3 text-xs text-slate-500">No active employees in this pod.</p>}
+                </article>;
+              })}
+            </div>
+            : selectedFairnessRow ? (() => {
+              const maxDuty = Math.max(1, ...selectedFairnessRow.eligible.map((employee) => fairnessDuty(employee.id)));
+              return <div className="mt-3 max-w-2xl rounded-xl border border-emerald-950/10 p-3">
+                <div className="flex items-baseline justify-between gap-2"><h4 className="font-semibold">{selectedFairnessRow.pod.name}</h4><span className="text-xs text-slate-500">{selectedFairnessRow.eligible.length} eligible</span></div>
+                <p className="mt-1 text-xs text-slate-500">Target: max–min ≤ 1 where coverage allows</p>
+                <div className="mt-3 space-y-2">{selectedFairnessRow.eligible.map((employee) => {
+                  const count = fairnessDuty(employee.id);
+                  return <div key={employee.id} className="grid grid-cols-[minmax(0,1fr)_1fr_70px] items-center gap-2 text-xs">
+                    <span>{employee.name}</span>
+                    <span role="meter" aria-label={`${employee.name}: ${count} Sunday or holiday duties`} aria-valuemin={0} aria-valuemax={maxDuty} aria-valuenow={count} className="h-2 overflow-hidden rounded bg-emerald-100"><span aria-hidden="true" className="block h-full rounded bg-moss" style={{ width: `${(count / maxDuty) * 100}%` }} /></span>
+                    <span className="text-right">{count} day{count === 1 ? "" : "s"}</span>
+                  </div>;
+                })}</div>
+                {selectedFairnessRow.ineligible.length > 0 && <details className="mt-3 border-t border-emerald-950/10 pt-2 text-xs text-slate-500"><summary className="cursor-pointer">Not eligible (processes closed on Sundays/holidays) · {selectedFairnessRow.ineligible.length}</summary><ul className="mt-2 list-disc pl-5">{selectedFairnessRow.ineligible.map((employee) => <li key={employee.id}>{employee.name}</li>)}</ul></details>}
+                {!selectedFairnessRow.eligible.length && <p className="mt-3 text-xs text-slate-500">No employees in this pod are eligible for Sunday or holiday duty this month.</p>}
+              </div>;
+            })() : <p className="mt-3 text-sm text-slate-500">No pod is available for this account.</p>}
       </section>
 
       <div className="roster-scroll rounded-2xl border border-emerald-950/10 bg-white">
@@ -336,12 +404,26 @@ export function Workspace() {
               <select aria-label="Issue process" value={issueProcess} onChange={(event) => setIssueProcess(event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="">All processes</option>{config.processes.map((process) => <option key={process.id} value={process.id}>{process.id}</option>)}</select>
             </div>
           </div>
+          <div className="mt-3 rounded-xl bg-canvas p-3">
+            <p className="text-xs font-semibold">Warnings by type</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {warningCounts.map(([code, count]) => <button key={code} aria-pressed={warningFilter === code} onClick={() => {
+                setWarningFilter((current) => current === code ? null : code);
+                if (code === "LOW_SLACK") setShowLowSlack(true);
+              }} className={`rounded-full border px-2.5 py-1 text-xs ${warningFilter === code ? "border-ink bg-ink text-white" : "border-emerald-950/10 bg-white text-slate-700"}`}>{code} {count}</button>)}
+              {!warningCounts.length && <span className="text-xs text-slate-500">No warnings in this filter.</span>}
+            </div>
+            {warningCounts.some(([code]) => code === "LOW_SLACK") && <p className="mt-2 text-xs text-slate-600">LOW_SLACK means staffing is exactly at the required minimum on the reported date; it is an at-minimum day, not a coverage problem. {showLowSlack
+              ? <button className="font-semibold underline" onClick={() => { setShowLowSlack(false); if (warningFilter === "LOW_SLACK") setWarningFilter(null); }}>Hide low-slack days</button>
+              : <button className="font-semibold underline" onClick={() => { setWarningFilter("LOW_SLACK"); setShowLowSlack(true); }}>Show low-slack days ({warningCounts.find(([code]) => code === "LOW_SLACK")?.[1] ?? 0})</button>}</p>}
+          </div>
           <div className="mt-3 max-h-80 space-y-2 overflow-auto">
-            {[...errors, ...warnings].slice(0, 40).map((issue, index) => <button key={`${issue.code}-${issue.date}-${issue.process_id}-${index}`} onClick={() => void openIssue(issue)} className={`block w-full rounded-xl border p-3 text-left ${issue.severity === "ERROR" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}>
+            {displayedIssues.slice(0, 40).map((issue, index) => <button key={`${issue.code}-${issue.date}-${issue.process_id}-${index}`} onClick={() => void openIssue(issue)} className={`block w-full rounded-xl border p-3 text-left ${issue.severity === "ERROR" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}>
               <span className="text-xs font-bold">{issue.code}</span> <span className="text-xs text-slate-500">{issue.date} {issue.process_id ?? ""}</span>
               <p className="mt-1 text-sm">{issue.message}</p>
             </button>)}
             {!visibleIssues.length && <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">No issues in this filter. The validator found nothing to flag.</p>}
+            {visibleIssues.length > 0 && !displayedIssues.length && !warnings.some((issue) => issue.code === "LOW_SLACK" && !showLowSlack) && <p className="rounded-xl bg-canvas p-4 text-sm text-slate-600">No issues match the selected warning type.</p>}
           </div>
         </div>
         <div className="rounded-2xl border border-emerald-950/10 bg-white p-4 text-sm">

@@ -35,6 +35,8 @@ export type Metrics = {
   preferred_offs_honored?: number;
   preference_opportunities?: number;
   preference_outcomes?: PreferenceOutcome[];
+  sunday_holiday_duty_counts?: Record<string, number>;
+  fairness_eligible_employee_ids?: string[];
 };
 
 export type PreferenceOutcome = {

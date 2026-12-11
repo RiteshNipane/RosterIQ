@@ -293,7 +293,9 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
           }
         }
         if (session.enabled && session.authenticated && session.role === "OPS_MANAGER"
-          && !Array.isArray(snapshot.metrics.preference_outcomes)) {
+          && (!Array.isArray(snapshot.metrics.preference_outcomes)
+            || !Array.isArray(snapshot.metrics.fairness_eligible_employee_ids)
+            || !snapshot.metrics.sunday_holiday_duty_counts)) {
           try {
             const savedSnapshot = snapshot;
             const previousMonth = previousMonthOf(savedSnapshot.config.month);

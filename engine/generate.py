@@ -98,7 +98,12 @@ def calculate_metrics(
             if day in emp_hols and (entry := rows.get((employee.id, day))) and entry.status == "WORK"
         )
 
-    fairness = _fairness_score(rows, config, idx)
+    max_spread, _variance_penalty, combined_duty_counts = _pod_duty_stats(rows, config, idx)
+    fairness = max(0, 100 - max_spread * 12)
+    fairness_eligible_ids = sorted(
+        employee.id for employee in config.employees
+        if employee.active and _eligible_sunday_holiday(idx, employee.id)
+    )
     outcomes = _preference_outcomes(entries, config, idx)
     opportunities = sum(outcome.opportunity for outcome in outcomes)
     honored = sum(outcome.opportunity and outcome.honored for outcome in outcomes)
@@ -116,44 +121,14 @@ def calculate_metrics(
         preferred_offs_honored=honored,
         preference_opportunities=opportunities,
         preference_outcomes=outcomes,
+        sunday_holiday_duty_counts=combined_duty_counts,
+        fairness_eligible_employee_ids=fairness_eligible_ids,
     )
 
 
 def _fairness_score(rows: dict[tuple[str, str], RosterEntry], config: EngineConfig, idx: EngineIndex) -> int:
-    sundays = {
-        employee.id: sum(
-            1 for day in idx.dates
-            if idx.weekdays[day] == 6
-            and (entry := rows.get((employee.id, day))) is not None
-            and entry.status == "WORK"
-        )
-        for employee in config.employees
-    }
-    holidays = {
-        employee.id: sum(
-            1 for day in idx.emp_holiday_days.get(employee.id, set())
-            if (entry := rows.get((employee.id, day))) is not None and entry.status == "WORK"
-        )
-        for employee in config.employees
-    }
-    spreads: list[int] = []
-    for pod_id in sorted({employee.pod_id for employee in config.employees if employee.active and employee.pod_id}):
-        eligible = [
-            employee.id for employee in config.employees
-            if employee.active and employee.pod_id == pod_id and _eligible_sunday_holiday(idx, employee.id)
-        ]
-        if len(eligible) >= 2:
-            combined = [sundays[employee_id] + holidays[employee_id] for employee_id in eligible]
-            spreads.append(max(combined) - min(combined))
-    if not spreads:
-        eligible_all = [
-            employee.id for employee in config.employees
-            if employee.active and _eligible_sunday_holiday(idx, employee.id)
-        ]
-        if len(eligible_all) >= 2:
-            combined = [sundays[employee_id] + holidays[employee_id] for employee_id in eligible_all]
-            spreads.append(max(combined) - min(combined))
-    return max(0, 100 - (max(spreads) if spreads else 0) * 12)
+    max_spread, _variance_penalty, _duty_counts = _pod_duty_stats(rows, config, idx)
+    return max(0, 100 - max_spread * 12)
 
 
 def _max_streak_if_off(

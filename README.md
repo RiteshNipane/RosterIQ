@@ -72,6 +72,8 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 
 **Preference KPI:** `preference_satisfaction = honoured preferred weekly offs / eligible preferred-off weeks`, rounded to a whole percent. An employee-week is eligible when at least one configured preferred weekday falls in the selected month and can be scheduled as a weekly off; weeks where all matching dates are fixed by approved leave, a non-working holiday, or a lock are excluded and shown with a reason. Avoid weekdays are separate soft preferences and are not part of this KPI. Coverage is mandatory; preferences are soft and yield when a brand would be uncovered.
 
+**Fairness KPI:** Sunday/holiday eligibility requires at least one assigned process-day that requires Sunday or applicable holiday coverage in the month. Each employee's duty count includes `WORK` dates that are Sundays or applicable holidays, counting a date once. The score is `max(0, 100 - 12 × largest within-pod (max duty - min duty))`; the validator warns when any pod's eligible max–min spread exceeds 1. Both use the same eligibility rule and count.
+
 | Brief requirement | Review | Evidence and remaining gap |
 |---|---|---|
 | Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; 42 unit tests; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |

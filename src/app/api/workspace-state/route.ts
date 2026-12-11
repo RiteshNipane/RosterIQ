@@ -30,8 +30,11 @@ function projectWorkspace(value: unknown, role: string, employeeId: string) {
   const visibleMetrics = (metrics: unknown) => {
     if (!isRecord(metrics)) return metrics;
     const copy = { ...metrics };
-    for (const key of ["weekly_off_counts", "sunday_duty_counts", "holiday_duty_counts"]) {
+    for (const key of ["weekly_off_counts", "sunday_duty_counts", "holiday_duty_counts", "sunday_holiday_duty_counts"]) {
       if (isRecord(copy[key])) copy[key] = Object.fromEntries(Object.entries(copy[key]).filter(([id]) => visibleIds.has(id)));
+    }
+    if (Array.isArray(copy.fairness_eligible_employee_ids)) {
+      copy.fairness_eligible_employee_ids = copy.fairness_eligible_employee_ids.filter((id) => visibleIds.has(String(id)));
     }
     if (Array.isArray(copy.preference_outcomes)) {
       const preferenceOutcomes = copy.preference_outcomes.filter((outcome) =>

@@ -124,6 +124,37 @@ class ValidationTests(unittest.TestCase):
     def test_reports_low_slack(self) -> None:
         self.assertIn("LOW_SLACK", self.codes([work("2026-12-01")], config(), "2026-12-01"))
 
+    def test_fairness_score_and_warning_share_pod_eligibility_and_one_day_count(self) -> None:
+        closed_sunday = proc(id="p2", brand_id="b2", calendar_type="SUNDAYS_AND_HOLIDAYS_OFF")
+        cfg = config(
+            employees=[person(), person("e2"), person("e3")],
+            processes=[proc(), closed_sunday],
+            assignments=[Assignment("e1", "p1"), Assignment("e2", "p1"), Assignment("e3", "p2")],
+            coverage_rules=[CoverageRule("p1", 1), CoverageRule("p2", 1)],
+        )
+        idx = EngineIndex(cfg)
+        uneven = [
+            RosterEntry(employee.id, day, "WEEKLY_OFF" if employee.id == "e2" and day in {"2026-12-06", "2026-12-13"} else "WORK")
+            for employee in cfg.employees for day in idx.dates
+        ]
+        metrics = calculate_metrics(uneven, cfg, index=idx)
+        unfair_warnings = [issue for issue in validate(uneven, cfg, index=idx) if issue.code == "UNFAIR_DISTRIBUTION"]
+        self.assertEqual(set(metrics.fairness_eligible_employee_ids), {"e1", "e2"})
+        self.assertNotIn("e3", metrics.fairness_eligible_employee_ids)
+        self.assertEqual(metrics.sunday_holiday_duty_counts["e1"], 4)
+        self.assertEqual(metrics.sunday_holiday_duty_counts["e2"], 2)
+        self.assertEqual(metrics.fairness_score, 76)
+        self.assertEqual(len(unfair_warnings), 1)
+
+        one_day_spread = [
+            RosterEntry(employee.id, day, "WEEKLY_OFF" if employee.id == "e2" and day == "2026-12-06" else "WORK")
+            for employee in cfg.employees for day in idx.dates
+        ]
+        balanced_metrics = calculate_metrics(one_day_spread, cfg, index=idx)
+        balanced_warnings = [issue for issue in validate(one_day_spread, cfg, index=idx) if issue.code == "UNFAIR_DISTRIBUTION"]
+        self.assertEqual(balanced_metrics.fairness_score, 88)
+        self.assertFalse(balanced_warnings)
+
     def test_reports_comp_off_owed(self) -> None:
         cfg = config(holidays=[Holiday("2026-12-01", "Holiday")])
         self.assertIn("COMPOFF_OWED", self.codes([work("2026-12-01")], cfg, "2026-12-01"))

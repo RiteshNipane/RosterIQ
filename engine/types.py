@@ -135,6 +135,8 @@ class Metrics:
     preferred_offs_honored: int = 0
     preference_opportunities: int = 0
     preference_outcomes: list[PreferenceOutcome] = field(default_factory=list)
+    sunday_holiday_duty_counts: dict[str, int] = field(default_factory=dict)
+    fairness_eligible_employee_ids: list[str] = field(default_factory=list)
 
 
 def _get(row: Mapping[str, object], snake: str, camel: str | None = None, default: object = None) -> object:
