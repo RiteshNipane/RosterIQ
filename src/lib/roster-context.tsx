@@ -86,6 +86,12 @@ function stamp(): string {
   return new Date().toISOString();
 }
 
+function hasCellChanges(before: Entry[], after: Entry[]): boolean {
+  const previous = new Map(before.map((entry) => [`${entry.employee_id}|${entry.date}`, entry.status]));
+  const current = new Map(after.map((entry) => [`${entry.employee_id}|${entry.date}`, entry.status]));
+  return Array.from(new Set([...previous.keys(), ...current.keys()])).some((key) => previous.get(key) !== current.get(key));
+}
+
 function hasLegacyDemoSeedShape(snapshot: WorkspaceSnapshot): boolean {
   if (snapshot.month !== "2027-01" || snapshot.config.month !== "2027-01"
     || snapshot.config.employees.length !== 34 || snapshot.brands.length !== 25
@@ -449,7 +455,6 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (!config) return;
     setBusy(true);
     try {
-      const forked = forkPublished(entries);
       const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
         op: "generate",
         config,
@@ -457,12 +462,14 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         preference_weight: weights?.preference ?? 1,
         fairness_weight: weights?.fairness ?? 1
       });
+      const forked = hasCellChanges(entries, result.entries) && forkPublished(entries);
       setEntries(result.entries);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
       setTrace(result.trace);
-      setStatus("DRAFT");
+      if (status !== "PUBLISHED" || forked) setStatus("DRAFT");
       log("generate", `Generated ${config.month}. ${result.metrics.error_count} hard errors.`);
+      if (forked) await pushNotices("published_changed", { before: entries, after: result.entries, employees: config.employees, pods });
       if (result.metrics.error_count > 0) {
         await pushNotices("roster_generated", { month: config.month, error_count: result.metrics.error_count });
       }
@@ -558,12 +565,13 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   function usePlan(which: "fairness_first" | "preference_first") {
     if (!comparison || !config) return;
     const plan = comparison[which];
-    forkPublished(entries);
+    const forked = hasCellChanges(entries, plan.entries) && forkPublished(entries);
     setEntries(plan.entries);
     setIssues(plan.unresolved_issues);
     setMetrics(plan.metrics);
-    setStatus("DRAFT");
+    if (status !== "PUBLISHED" || forked) setStatus("DRAFT");
     log("use-plan", `Adopted ${which}.`);
+    if (forked) void pushNotices("published_changed", { before: entries, after: plan.entries, employees: config.employees, pods }).catch(() => setToast("The published-roster change notice could not be prepared."));
     setToast(`Loaded the ${which === "fairness_first" ? "fairness-first" : "preference-first"} plan as a draft.`);
   }
 
@@ -575,13 +583,13 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setToast("That cell is locked. Unlock it before changing the status.");
       return;
     }
-    const forked = forkPublished(before);
     const after = before.map((entry) => entry.employee_id === targetEmployee && entry.date === date
       ? { ...entry, status: nextStatus, locked: locked ?? entry.locked, source: "MANUAL" as const }
       : entry);
     setBusy(true);
     try {
       const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after), measureRoster(after)]);
+      const forked = hasCellChanges(before, after) && forkPublished(before);
       const beforeErrors = issues.filter((issue) => issue.severity === "ERROR").length;
       const afterErrors = nextIssues.filter((issue) => issue.severity === "ERROR").length;
       setEntries(after);
@@ -592,7 +600,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       if (afterErrors > beforeErrors) {
         const owner = config.employees.find((employee) => employee.id === targetEmployee);
         const lead = pods.find((pod) => pod.id === owner?.pod_id)?.lead_employee_id;
-        await pushNotices("coverage_gap", { pod_lead_id: lead, message: `${owner?.name ?? targetEmployee} on ${date} increased hard errors from ${beforeErrors} to ${afterErrors}.` });
+        const relatedProcesses = new Set(config.assignments.filter((assignment) => assignment.employee_id === targetEmployee).map((assignment) => assignment.process_id));
+        const issue = nextIssues.find((item) => item.severity === "ERROR" && item.date === date
+          && (item.employee_id === targetEmployee || Boolean(item.process_id && relatedProcesses.has(item.process_id)))) ?? null;
+        await pushNotices("coverage_gap", { pod_lead_id: lead, employee_id: targetEmployee, date, issue, message: `${owner?.name ?? targetEmployee} on ${date} increased hard errors from ${beforeErrors} to ${afterErrors}.` });
       }
       setToast(`Validated ${targetEmployee} on ${date}. Hard errors ${beforeErrors} -> ${afterErrors}.`);
     } catch (reason) {
@@ -611,20 +622,26 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   async function applyCandidate(issue: Issue, candidate: Candidate) {
     if (!config) return;
     const before = entries;
-    const forked = forkPublished(before);
     setBusy(true);
     try {
       const result = await callEngine<{ entries: Entry[]; issues: Issue[] }>({ op: "apply", config, entries: before, issue, candidate });
       const nextMetrics = await measureRoster(result.entries);
+      const forked = hasCellChanges(before, result.entries) && forkPublished(before);
       setEntries(result.entries);
       setIssues(result.issues);
       const errors = result.issues.filter((item) => item.severity === "ERROR").length;
       setMetrics(nextMetrics);
       log("apply-resolution", `${candidate.employee_name} ${candidate.action} on ${issue.date} for ${issue.code}.`);
       if (forked) await pushNotices("published_changed", { before, after: result.entries, employees: config.employees, pods });
-      if (candidate.action === "SWAP_WEEKLY_OFF") {
-        await pushNotices("weekly_off_swap", { employee_ids: [candidate.employee_id, issue.employee_id].filter(Boolean), message: `${candidate.employee_name} covers ${issue.date}. ${candidate.costs_comp_off ? "Cost: 1 comp-off." : "No comp-off cost."}` });
-      }
+      const absentEmployeeId = issue.employee_id ?? config.assignments.find((assignment) => {
+        if (assignment.process_id !== issue.process_id || assignment.role !== "PRIMARY") return false;
+        const status = before.find((entry) => entry.employee_id === assignment.employee_id && entry.date === issue.date)?.status;
+        return status !== undefined && status !== "WORK";
+      })?.employee_id;
+      await pushNotices("resolution_applied", {
+        candidate, issue, absent_employee_id: absentEmployeeId, covering_employee_id: candidate.employee_id,
+        costs_comp_off: candidate.costs_comp_off, before, after: result.entries, employees: config.employees, pods
+      });
       setToast(`Applied ${candidate.employee_name}. Hard errors now ${errors}.`);
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Could not apply that resolution.");
@@ -644,7 +661,6 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     }
     const before = entries;
     scenarioBaseline.current = { config, entries, issues, metrics: currentMetrics, version, status, decisions, versions };
-    const forked = forkPublished(before);
     const hasLeave = config.leaves.some((leave) => leave.employee_id === targetEmployeeId && leave.status === "APPROVED" && leave.date_from <= day && leave.date_to >= day);
     const leave: Leave = { employee_id: targetEmployeeId, date_from: day, date_to: day, type: "PLANNED", status: "APPROVED" };
     const nextConfig: EngineConfig = hasLeave ? config : { ...config, leaves: [...config.leaves, leave] };
@@ -654,6 +670,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     setBusy(true);
     try {
       const [nextIssues, nextMetrics] = await Promise.all([validateEntries(after, nextConfig), measureRoster(after, nextConfig)]);
+      const forked = hasCellChanges(before, after) && forkPublished(before);
       setConfig(nextConfig);
       setEntries(after);
       setIssues(nextIssues);
@@ -661,6 +678,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       setMetrics(nextMetrics);
       setScenarioApplied(true);
       log("what-if", `${target.name} absence on ${day}${forked ? " (published roster copied to draft)" : ""}.`);
+      if (forked) await pushNotices("published_changed", { before, after, employees: config.employees, pods });
       setEmployeeId(targetEmployeeId);
       setToast(`Applied ${target.name}'s absence on ${day}; validator reports ${errors} hard error(s).`);
     } catch (reason) {
@@ -789,15 +807,16 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         const saved = await response.json() as { revision?: number };
         if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
       }
-      forkPublished(entries);
+      const forked = hasCellChanges(entries, result.entries) && forkPublished(entries);
       setConfig(nextConfig);
       setEntries(result.entries);
       setIssues(nextIssues);
       setMetrics(result.metrics);
-      setStatus("DRAFT");
+      if (status !== "PUBLISHED" || forked) setStatus("DRAFT");
       const owner = config.employees.find((employee) => employee.id === leave.employee_id);
       const lead = pods.find((pod) => pod.id === owner?.pod_id)?.lead_employee_id ?? "";
       await pushNotices("leave_decided", { employee_id: leave.employee_id, pod_lead_id: lead, decision: decision.toLowerCase(), date_from: leave.date_from, date_to: leave.date_to });
+      if (forked) await pushNotices("published_changed", { before: entries, after: result.entries, employees: config.employees, pods });
       log("leave-decision", `${leave.employee_id} ${decision}`);
       setToast(`Leave ${decision.toLowerCase()}. Roster revalidated with ${nextIssues.filter((issue) => issue.severity === "ERROR").length} hard errors.`);
     } catch (reason) {
@@ -878,17 +897,20 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }, [notices, role, pods, podId, employeeId]);
 
   async function setReadNoticeIds(ids: string[]) {
-    if (authEnabled) {
-      const response = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
-      if (!response.ok) {
-        setToast("Notification read state could not be saved.");
-        return;
-      }
-      const saved = await response.json() as { revision?: number };
-      if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
-    }
+    const previous = notices;
     const selectedIds = new Set(ids);
     setNotices((current) => current.map((notice) => selectedIds.has(notice.id) ? { ...notice, read: true } : notice));
+    if (authEnabled) {
+      try {
+        const response = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+        if (!response.ok) throw new Error("Could not save notification read state.");
+        const saved = await response.json() as { revision?: number };
+        if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+      } catch {
+        setNotices(previous);
+        setToast("Notification read state could not be saved.");
+      }
+    }
   }
 
   const value: RosterApi = {

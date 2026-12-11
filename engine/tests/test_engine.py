@@ -8,7 +8,7 @@ from engine.compare import compare_plans
 from engine.demo import create_demo_data
 from engine.generate import _improve_preferred_weekly_offs, calculate_metrics, generate_roster
 from engine.regenerate import regenerate
-from engine.resolution import apply_resolution, suggest_resolutions
+from engine.resolution import Candidate, apply_resolution, suggest_resolutions
 from engine.scenarios import absence_impact, evaluate_brand_capacity, find_scenarios, preview_absence
 from engine.types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Issue, Leave, Preference, Process, RosterEntry
 from engine.validate import effective_working_by_day, EngineIndex, validate
@@ -428,12 +428,39 @@ class DemoValidationTests(unittest.TestCase):
         entries = generate_roster(cfg)["entries"]
         changed = [replace(entry, status="LEAVE", source="MANUAL") if entry.employee_id == "e02" and entry.date == "2027-01-04" else entry for entry in entries]
         notices = notify("published_changed", {"before": entries, "after": changed, "employees": cfg.employees, "pods": pods})
-        recipients = {notice["recipient_employee_id"] for notice in notices}
-        self.assertEqual(recipients, {"e02", "e01"})
+        recipients = {(notice["user_role"], notice["recipient_employee_id"]) for notice in notices}
+        self.assertEqual(recipients, {("EMPLOYEE", "e02"), ("POD_LEAD", "e01")})
         employee_note = next(notice for notice in notices if notice["recipient_employee_id"] == "e02")
         self.assertIn("2027-01-04", str(employee_note["body"]))
         self.assertIn("->", str(employee_note["body"]))
-        self.assertNotIn("e03", recipients)
+        self.assertIn("employeeId=e02", str(employee_note["link"]))
+        self.assertIn("date=2027-01-04", str(employee_note["link"]))
+        self.assertNotIn(("EMPLOYEE", "e03"), recipients)
+
+    def test_resolution_notifies_exact_coverer_absent_leads_and_manager(self) -> None:
+        cfg, _brands, pods = create_demo_data()
+        before = [RosterEntry("e02", "2027-01-20", "LEAVE"), RosterEntry("e31", "2027-01-20", "WEEKLY_OFF")]
+        after = [RosterEntry("e02", "2027-01-20", "LEAVE"), RosterEntry("e31", "2027-01-20", "WORK", source="RESOLUTION")]
+        issue = Issue("UNDER_MIN_STAFF", "ERROR", "2027-01-20", "CS below minimum", "Owner absent", employee_id=None, brand_id="b25", process_id="p25-cs")
+        candidate = Candidate("e31", "Floater 31", 80, ["Trained backup", "Available"], True, "SWAP_WEEKLY_OFF")
+        notices = notify("resolution_applied", {
+            "candidate": candidate, "issue": issue, "covering_employee_id": "e31", "absent_employee_id": "e02",
+            "costs_comp_off": True, "before": before, "after": after, "employees": cfg.employees, "pods": pods,
+        })
+        recipients = {(notice["user_role"], notice["recipient_employee_id"]) for notice in notices}
+        self.assertEqual(recipients, {
+            ("EMPLOYEE", "e31"), ("EMPLOYEE", "e02"), ("POD_LEAD", "e01"),
+            ("POD_LEAD", "e28"), ("OPS_MANAGER", None),
+        })
+        coverer = next(notice for notice in notices if notice["recipient_employee_id"] == "e31")
+        self.assertIn("WEEKLY_OFF -> WORK", str(coverer["body"]))
+        self.assertIn("1 comp-off", str(coverer["body"]))
+        absent = next(notice for notice in notices if notice["recipient_employee_id"] == "e02")
+        self.assertIn("Sana Qureshi", str(absent["body"]))
+        self.assertIn("p25-cs", str(absent["body"]))
+        self.assertIn("1 comp-off", str(absent["body"]))
+        self.assertIn("issueCode=UNDER_MIN_STAFF", str(absent["link"]))
+        self.assertNotIn(("EMPLOYEE", "e03"), recipients)
 
 
 if __name__ == "__main__":

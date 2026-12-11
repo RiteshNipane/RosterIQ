@@ -201,13 +201,51 @@ export function Workspace() {
   async function openIssue(issue: Issue) {
     setActiveIssue(issue);
     setSelected({ employeeId: issue.employee_id || roster.demoGap?.employee_id || roster.employeeId, date: issue.date });
-    document.getElementById(`cell-${issue.employee_id || "gap"}-${issue.date}`)?.scrollIntoView({ block: "center", inline: "center" });
+    const cell = issue.employee_id ? document.getElementById(`cell-${issue.employee_id}-${issue.date}`) : null;
+    (cell ?? document.getElementById(`issue-${issue.code}-${issue.process_id ?? "general"}-${issue.date}`))?.scrollIntoView({ block: "center", inline: "nearest" });
     try {
       setCandidates(await roster.loadCandidates(issue));
     } catch {
       setCandidates([]);
     }
   }
+
+  useEffect(() => {
+    if (!roster.ready) return;
+    const url = new URL(window.location.href);
+    const params = url.searchParams;
+    if (!["employeeId", "date", "processId", "issueCode"].some((key) => params.has(key))) return;
+    const employeeId = params.get("employeeId") || "";
+    const day = params.get("date") || "";
+    const processId = params.get("processId") || "";
+    const issueCode = params.get("issueCode") || "";
+    if (employeeId && day) {
+      setView("company");
+      setSelected({ employeeId, date: day });
+      const process = config.processes.find((item) => item.id === processId);
+      if (process) {
+        setBrandId(process.brand_id);
+        setProcessId(process.id);
+      }
+      window.requestAnimationFrame(() => document.getElementById(`cell-${employeeId}-${day}`)?.scrollIntoView({ block: "center", inline: "center" }));
+    }
+    if (issueCode && day) {
+      const issue = roster.issues.find((item) => item.code === issueCode && item.date === day && (!processId || item.process_id === processId));
+      if (issue) {
+        setIssueBrand(issue.brand_id ?? "");
+        setIssueProcess(issue.process_id ?? "");
+        setIssueDate(issue.date);
+        setActiveIssue(issue);
+        setSelected({ employeeId: issue.employee_id || roster.demoGap?.employee_id || roster.employeeId, date: issue.date });
+        setCandidates([]);
+        void callEngine<{ candidates: Candidate[] }>({ op: "resolve", config, entries: roster.entries, history_entries: roster.historyEntries, issue })
+          .then((result) => setCandidates(result.candidates))
+          .catch(() => setCandidates([]));
+        window.requestAnimationFrame(() => document.getElementById(`issue-${issue.code}-${issue.process_id ?? "general"}-${issue.date}`)?.scrollIntoView({ block: "center", inline: "nearest" }));
+      }
+    }
+    window.history.replaceState({}, "", `${url.pathname}${url.hash}`);
+  }, [roster.ready, roster.issues, config, roster.entries, roster.demoGap?.employee_id, roster.employeeId, roster.historyEntries]);
 
   function exportCsv() {
     const lines = ["employee_id,employee_name,date,status,locked,source"];
@@ -532,7 +570,7 @@ export function Workspace() {
               : <button className="font-semibold underline" onClick={() => { setWarningFilter("LOW_SLACK"); setShowLowSlack(true); }}>Show low-slack days ({warningCounts.find(([code]) => code === "LOW_SLACK")?.[1] ?? 0})</button>}</p>}
           </div>
           <div className="mt-3 max-h-80 space-y-2 overflow-auto">
-            {displayedIssues.slice(0, 40).map((issue, index) => <button key={`${issue.code}-${issue.date}-${issue.process_id}-${index}`} onClick={() => void openIssue(issue)} className={`block w-full rounded-xl border p-3 text-left ${issue.severity === "ERROR" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}>
+            {displayedIssues.slice(0, 40).map((issue, index) => <button id={`issue-${issue.code}-${issue.process_id ?? "general"}-${issue.date}`} key={`${issue.code}-${issue.date}-${issue.process_id}-${index}`} onClick={() => void openIssue(issue)} className={`block w-full rounded-xl border p-3 text-left ${issue.severity === "ERROR" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"}`}>
               <span className="text-xs font-bold">{issue.code}</span> <span className="text-xs text-slate-500">{issue.date} {issue.process_id ?? ""}</span>
               <p className="mt-1 text-sm">{issue.message}</p>
             </button>)}
