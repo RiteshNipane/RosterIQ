@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import base64
 import sys
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, is_dataclass, replace
 from typing import Any
 
 from .cli import demo_json
+from .demo import create_demo_data
 from .compare import compare_plans
 from .generate import calculate_metrics, generate_roster
 from .exports import export_roster_csv, export_roster_xlsx
@@ -59,6 +60,37 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     history = [entry_from_dict(row) for row in payload.get("history_entries", [])]
     if op == "demo":
         return demo_json(str(payload["month"]) if payload.get("month") else None)
+    if op == "month_preview":
+        month = str(payload["month"])
+        config = config_from_dict(payload["config"])
+        canonical_config, _brands, _pods = create_demo_data(month)
+        next_config = replace(
+            config,
+            month=month,
+            coverage_rules=[
+                rule for rule in config.coverage_rules
+                if not rule.date_from and not rule.date_to
+            ] + [
+                rule for rule in canonical_config.coverage_rules
+                if rule.date_from or rule.date_to
+            ],
+            holidays=canonical_config.holidays,
+            leaves=canonical_config.leaves,
+        )
+        generated = generate_roster(
+            next_config,
+            history_entries=history,
+            preference_weight=float(payload.get("preference_weight", 1)),
+            fairness_weight=float(payload.get("fairness_weight", 1)),
+        )
+        return {
+            "config": _plain(next_config),
+            "entries": _plain(generated["entries"]),
+            "unresolved_issues": _plain(generated["unresolved_issues"]),
+            "metrics": _plain(generated["metrics"]),
+            "trace": generated["trace"],
+            "demo_gap": _plain(find_scenarios(next_config, generated["entries"])["single_owner_sunday"]),
+        }
     if op == "generate":
         return _plain(generate_roster(
             config_from_dict(payload["config"]),

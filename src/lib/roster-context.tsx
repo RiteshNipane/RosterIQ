@@ -256,10 +256,12 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function loadWorkspace() {
-      const session = await loadSession();
+      const [session, response] = await Promise.all([
+        loadSession(),
+        fetch("/api/workspace-state", { cache: "no-store" })
+      ]);
       let snapshot: WorkspaceSnapshot | null = null;
       try {
-        const response = await fetch("/api/workspace-state", { cache: "no-store" });
         if (response.status !== 204 && !response.ok) throw new Error("Database is not available.");
         persistenceEnabled.current = true;
         if (response.status !== 204) {
@@ -279,6 +281,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       }
       if (cancelled) return;
       if (snapshot) {
+        let changedMonthForView = false;
         let migratedDemoPreferences = false;
         let migratedLegacyFloaters = false;
         const legacyDemoPreferences = hasLegacyDemoPreferenceConflicts(snapshot);
@@ -368,34 +371,27 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         }
         const preferredMonth = preferredMonthFromBrowser();
         if (preferredMonth !== snapshot.config.month) {
-          const canonical = await callEngine<DemoPayload>({ op: "demo", month: preferredMonth });
-          const recurringRules = snapshot.config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to);
-          const monthRules = canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to);
-          const nextConfig: EngineConfig = {
-            ...snapshot.config,
-            month: preferredMonth,
-            coverage_rules: [...recurringRules, ...monthRules],
-            holidays: canonical.config.holidays,
-            leaves: canonical.config.leaves
-          };
+          changedMonthForView = true;
           const previousMonth = previousMonthOf(preferredMonth);
           const previousSnapshot = [...snapshot.versions].reverse().find((item) => item.month === previousMonth);
           const previousEntries = snapshot.config.month === previousMonth ? snapshot.entries : previousSnapshot?.entries ?? [];
           const firstDay = new Date(`${preferredMonth}-01T00:00:00Z`);
           const historyStart = new Date(firstDay.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
           const historyEntries = previousEntries.filter((entry) => entry.date >= historyStart && entry.date < `${preferredMonth}-01`);
-          const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
-            op: "generate", config: nextConfig, history_entries: historyEntries
+          const preview = await callEngine<{
+            config: EngineConfig; entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[]; demo_gap: DemoGap
+          }>({
+            op: "month_preview", month: preferredMonth, config: snapshot.config, history_entries: historyEntries
           });
           snapshot = {
             ...snapshot,
             month: preferredMonth,
-            config: nextConfig,
-            entries: generated.entries,
-            issues: generated.unresolved_issues,
-            metrics: generated.metrics,
-            trace: generated.trace,
-            demo_gap: canonical.demo_gap
+            config: preview.config,
+            entries: preview.entries,
+            issues: preview.unresolved_issues,
+            metrics: preview.metrics,
+            trace: preview.trace,
+            demo_gap: preview.demo_gap
           };
           savePreferredMonth(preferredMonth);
           skipNextWorkspaceSave.current = true;
@@ -408,16 +404,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         setIssues(snapshot.issues);
         setMetrics(snapshot.metrics);
         setTrace(snapshot.trace);
-        let currentDemoGap = snapshot.demo_gap;
-        try {
-          const scenarioOptions = await callEngine<{ scenarios: { single_owner_sunday?: DemoGap } }>({
-            op: "scenario_options", config: snapshot.config, entries: snapshot.entries
-          });
-          if (scenarioOptions.scenarios.single_owner_sunday?.date) currentDemoGap = scenarioOptions.scenarios.single_owner_sunday;
-          snapshot = { ...snapshot, demo_gap: currentDemoGap };
-        } catch {
-          // Keep the saved scenario if the engine cannot refresh the target right now.
-        }
+        const currentDemoGap = snapshot.demo_gap;
         setDemoGap(currentDemoGap);
         setVersion(snapshot.version);
         setStatus(snapshot.status);
@@ -444,6 +431,18 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
           ? null
           : workspaceSaveFingerprint(loadedSnapshot);
         setReady(true);
+        if (!changedMonthForView) {
+          const scenarioConfig = snapshot.config;
+          const scenarioEntries = snapshot.entries;
+          void callEngine<{ scenarios: { single_owner_sunday?: DemoGap } }>({
+            op: "scenario_options", config: scenarioConfig, entries: scenarioEntries
+          }).then((scenarioOptions) => {
+            if (cancelled || !scenarioOptions.scenarios.single_owner_sunday?.date) return;
+            setDemoGap(scenarioOptions.scenarios.single_owner_sunday);
+          }).catch(() => {
+            // The saved scenario is already available; refreshing it is best effort.
+          });
+        }
         if (migratedLegacyFloaters) setToast("Added the four missing demo floaters and regenerated the draft. The previous roster is saved in Versions and audit.");
         else if (migratedDemoPreferences) setToast("Updated the demo preferences and regenerated January 2027. The previous draft is saved in Versions and audit.");
         return;
@@ -590,26 +589,20 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (nextMonth === config.month) return;
     setBusy(true);
     try {
-      const canonical = await callEngine<DemoPayload>({ op: "demo", month: nextMonth });
-      const nextConfig: EngineConfig = {
-        ...config,
-        month: nextMonth,
-        coverage_rules: [...config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to), ...canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to)],
-        holidays: canonical.config.holidays,
-        leaves: canonical.config.leaves
-      };
-      const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
-        op: "generate", config: nextConfig, history_entries: boundaryHistory(nextMonth), preference_weight: 1, fairness_weight: 1
+      const result = await callEngine<{
+        config: EngineConfig; entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[]; demo_gap: DemoGap
+      }>({
+        op: "month_preview", month: nextMonth, config, history_entries: boundaryHistory(nextMonth), preference_weight: 1, fairness_weight: 1
       });
       skipNextWorkspaceSave.current = true;
       savePreferredMonth(nextMonth);
-      setConfig(nextConfig);
+      setConfig(result.config);
       setEntries(result.entries);
       setLastDiff([]);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
       setTrace(result.trace);
-      setDemoGap(canonical.demo_gap);
+      setDemoGap(result.demo_gap);
       setComparison(null);
       setToast(hasSeededConstraints(nextMonth)
         ? `Showing ${nextMonth}. Month selection is a viewer preference; saved roster versions and approvals were not changed.`
