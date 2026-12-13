@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from .types import Assignment, CoverageRule, Employee, EngineConfig, Holiday, Leave, Preference, Process
+from .demo_range import DEMO_RANGE, has_seeded_constraints
 
-MONTH = "2027-01"
+MONTH = DEMO_RANGE["default"]
 EMPLOYEE_NAMES = [
     "Aarav Mehta", "Anaya Rao", "Ishaan Shah", "Diya Nair", "Rohan Iyer", "Mira Kapoor", "Kabir Das", "Sara Menon",
     "Dev Patel", "Nisha Sen", "Arjun Bose", "Tara Kulkarni", "Neil Thomas", "Aditi Jain", "Veer Sethi", "Leela Roy",
@@ -17,7 +18,7 @@ BRAND_NAMES = [
 ]
 
 
-def create_demo_data() -> tuple[EngineConfig, list[dict[str, str]], list[dict[str, str]]]:
+def create_demo_data(month: str = MONTH) -> tuple[EngineConfig, list[dict[str, str]], list[dict[str, str]]]:
     employees = [Employee(f"e{index + 1:02d}", name, f"pod{min(4, index // 9 + 1)}") for index, name in enumerate(EMPLOYEE_NAMES)]
     brands = [{"id": f"b{index + 1:02d}", "name": name} for index, name in enumerate(BRAND_NAMES)]
     pods = [
@@ -85,30 +86,36 @@ def create_demo_data() -> tuple[EngineConfig, list[dict[str, str]], list[dict[st
 
     # 1 brand with overlapping processes on a shared process needing min 2 + sale week override (b25 True North Gear)
     add_process("p25-cs", "b25", "Customer Support", "SUNDAYS_AND_HOLIDAYS_OFF", ["e21", "e22", "e23"], 2, 30)
-    rules.append(CoverageRule("p25-cs", 3, date_from="2027-01-20", date_to="2027-01-26", priority=2))
+    if has_seeded_constraints(month):
+        sale_start = 20
+        sale_end = 26
+        year, month_number = (int(part) for part in month.split("-"))
+        from calendar import monthrange
+        sale_end = min(sale_end, monthrange(year, month_number)[1])
+        rules.append(CoverageRule("p25-cs", 3, date_from=f"{month}-{sale_start:02d}", date_to=f"{month}-{sale_end:02d}", priority=2))
 
-    holidays = [
-        Holiday("2027-01-26", "Republic Day"),
-        Holiday("2027-01-08", "Aurum brand day", "BRAND", "b21"),
-        Holiday("2027-01-15", "Orbit launch day", "BRAND", "b22"),
-    ]
-    leave_rows = [
-        ("e04", "2027-01-03"),
-        ("e07", "2027-01-29"),
-        ("e11", "2027-01-17"),
-        ("e14", "2027-01-24"),
-        ("e17", "2027-01-31"),
-        ("e21", "2027-01-05"),
-        ("e24", "2027-01-12"),
-        ("e28", "2027-01-19"),
-    ]
-    leaves = [Leave(employee_id, day, day, "PLANNED", "APPROVED") for employee_id, day in leave_rows]
-    leaves += [
-        Leave("e06", "2027-01-10", "2027-01-10", "COMPOFF", "APPROVED"),
-        Leave("e12", "2027-01-17", "2027-01-17", "COMPOFF", "APPROVED"),
-        Leave("e10", "2027-01-25", "2027-01-27", "PLANNED", "PENDING"),
-    ]
+    month_fixtures: dict[str, tuple[list[tuple[int, str, str, str | None]], list[tuple[str, int, int, str, str]]]] = {
+        "2027-01": (
+            [(26, "Republic Day", "GLOBAL", None), (8, "Aurum brand day", "BRAND", "b21"), (15, "Orbit launch day", "BRAND", "b22")],
+            [("e04", 3, 3, "PLANNED", "APPROVED"), ("e07", 29, 29, "PLANNED", "APPROVED"), ("e11", 17, 17, "PLANNED", "APPROVED"),
+             ("e14", 24, 24, "PLANNED", "APPROVED"), ("e17", 31, 31, "PLANNED", "APPROVED"), ("e21", 5, 5, "PLANNED", "APPROVED"),
+             ("e24", 12, 12, "PLANNED", "APPROVED"), ("e28", 19, 19, "PLANNED", "APPROVED"), ("e06", 10, 10, "COMPOFF", "APPROVED"),
+             ("e12", 17, 17, "COMPOFF", "APPROVED"), ("e10", 25, 27, "PLANNED", "PENDING")]
+        ),
+        "2027-02": (
+            [(19, "Seeded February holiday", "GLOBAL", None), (8, "Aurum brand day", "BRAND", "b21")],
+            [("e04", 2, 2, "PLANNED", "APPROVED"), ("e07", 26, 26, "PLANNED", "APPROVED"), ("e11", 14, 14, "PLANNED", "APPROVED"),
+             ("e14", 21, 21, "PLANNED", "APPROVED"), ("e17", 28, 28, "PLANNED", "APPROVED"), ("e21", 4, 4, "PLANNED", "APPROVED"),
+             ("e24", 11, 11, "PLANNED", "APPROVED"), ("e28", 18, 18, "PLANNED", "APPROVED"), ("e06", 7, 7, "COMPOFF", "APPROVED"),
+             ("e12", 14, 14, "COMPOFF", "APPROVED"), ("e10", 22, 24, "PLANNED", "PENDING")]
+        ),
+    }
+    fixtures = month_fixtures.get(month) if has_seeded_constraints(month) else None
+    year, month_number = (int(part) for part in month.split("-"))
+    holidays = [Holiday(f"{year:04d}-{month_number:02d}-{day:02d}", name, scope, brand_id) for day, name, scope, brand_id in (fixtures[0] if fixtures else [])]
+    leaves = [Leave(employee_id, f"{year:04d}-{month_number:02d}-{start:02d}", f"{year:04d}-{month_number:02d}-{end:02d}", leave_type, status)
+              for employee_id, start, end, leave_type, status in (fixtures[1] if fixtures else [])]
     # Each employee gets one weekly day off. Keep demo preferences feasible by
     # expressing a preferred off day without an additional conflicting avoid day.
     preferences = [Preference(employee.id, [0 if index % 2 == 0 else 6], []) for index, employee in enumerate(employees[:10])]
-    return EngineConfig(MONTH, employees, processes, assignments, rules, holidays, leaves, preferences), brands, pods
+    return EngineConfig(month, employees, processes, assignments, rules, holidays, leaves, preferences), brands, pods

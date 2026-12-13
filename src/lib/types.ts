@@ -149,7 +149,7 @@ export type DemoGap = {
   note: string;
 };
 
-export type ChangeLogItem = { id: string; actor: string; action: string; detail: string; at: string };
+export type ChangeLogItem = { id: string; actor: string; actorEmail?: string; actorMethod?: "GOOGLE" | "PASSWORD"; action: string; detail: string; at: string };
 export type VersionSnapshot = {
   version: number;
   status: RosterStatus;

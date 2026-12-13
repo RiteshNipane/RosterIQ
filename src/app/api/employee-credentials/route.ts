@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/password";
+import { isOwnerEmail } from "@/lib/workspace-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user || session.user.role !== "OPS_MANAGER") {
-    return NextResponse.json({ error: "Only the Ops Manager can set employee passwords." }, { status: 403 });
+  if (!session?.user || session.user.role !== "OPS_MANAGER" || !isOwnerEmail(session.user.email)) {
+    return NextResponse.json({ error: "Only an owner Ops Manager can change shared employee credentials." }, { status: 403 });
   }
 
   let body: unknown;

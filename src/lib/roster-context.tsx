@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { callEngine } from "./engine-client";
 import { findDemoGateError, type DemoGateCandidate } from "./demo-gate";
+import { workspaceSaveFingerprint } from "./workspace-save";
+import { hasSeededConstraints, preferredMonthFromBrowser, savePreferredMonth, shouldSkipWorkspaceSaveForMonthView } from "./demo-range";
 import type {
   AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload, DemoScenarioBaseline,
   EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision, RosterCellDiff,
@@ -14,6 +16,8 @@ type RosterApi = {
   busy: boolean;
   persistenceStatus: PersistenceStatus;
   authEnabled: boolean;
+  sandboxMode: boolean;
+  isOwner: boolean;
   error: string;
   toast: string;
   role: AppRole;
@@ -57,6 +61,7 @@ type RosterApi = {
   resetScenario: () => void;
   updateConfig: (recipe: (config: EngineConfig, brands: Brand[]) => { config: EngineConfig; brands: Brand[] }, message: string) => void;
   updatePods: (pods: Pod[]) => void;
+  resetWorkspace: (scope: "mine" | "baseline") => Promise<void>;
   regenerateSetup: () => Promise<void>;
   decideLeave: (leave: Leave, decision: "APPROVED" | "REJECTED") => Promise<void>;
   requestLeave: (leave: Leave) => Promise<void>;
@@ -170,11 +175,14 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>("CONNECTING");
   const [authEnabled, setAuthEnabled] = useState(false);
+  const [sandboxMode, setSandboxMode] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
   const [scenarioApplied, setScenarioApplied] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [role, setRole] = useState<AppRole>("OPS_MANAGER");
+  const auditIdentity = useRef({ email: "", method: "GOOGLE" as "GOOGLE" | "PASSWORD" });
   const [podId, setPodId] = useState("pod1");
   const [employeeId, setEmployeeId] = useState("e01");
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -196,6 +204,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const persistenceEnabled = useRef(false);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const persistenceRevision = useRef<number | null>(null);
+  const lastWorkspaceSaveFingerprint = useRef<string | null>(null);
+  const skipNextWorkspaceSave = useRef(false);
   const scenarioBaseline = useRef<DemoScenarioBaseline | null>(null);
 
   const actor = role === "OPS_MANAGER" ? "Ops Manager" : role === "POD_LEAD" ? `Pod lead ${podId}` : employeeId;
@@ -215,9 +225,13 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       return { enabled: true, authenticated: false };
     }
     if (!response.ok) throw new Error("Could not verify the current user session.");
-    const data = await response.json() as { enabled: boolean; authenticated?: boolean; demoMode?: boolean; role?: AppRole; employeeId?: string | null };
+    const data = await response.json() as { enabled: boolean; authenticated?: boolean; demoMode?: boolean; role?: AppRole; employeeId?: string | null; sandboxMode?: boolean; isOwner?: boolean; email?: string | null; actorMethod?: "GOOGLE" | "PASSWORD" };
     setAuthEnabled(data.enabled);
     setDemoMode(data.demoMode === true);
+    setSandboxMode(data.sandboxMode === true);
+    setIsOwner(data.isOwner === true);
+    const identity = { email: data.email ?? "", method: data.actorMethod === "PASSWORD" ? "PASSWORD" as const : "GOOGLE" as const };
+    auditIdentity.current = identity;
     if (data.enabled && data.authenticated) {
       setRole(data.role ?? "EMPLOYEE");
       setEmployeeId(data.employeeId ?? "");
@@ -226,7 +240,8 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }
 
   function log(action: string, detail: string) {
-    setChangelog((current) => [{ id: newId(), actor, action, detail, at: stamp() }, ...current]);
+    const identity = auditIdentity.current;
+    setChangelog((current) => [{ id: newId(), actor: identity.email || actor, actorEmail: identity.email || undefined, actorMethod: identity.method, action, detail, at: stamp() }, ...current]);
   }
 
   function forkPublished(before: Entry[]) {
@@ -248,9 +263,11 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         if (response.status !== 204 && !response.ok) throw new Error("Database is not available.");
         persistenceEnabled.current = true;
         if (response.status !== 204) {
-          const saved = await response.json() as { state?: unknown; revision?: number };
+          const saved = await response.json() as { state?: unknown; revision?: number; sandboxMode?: boolean; isOwner?: boolean };
           if (isWorkspaceSnapshot(saved.state)) snapshot = saved.state;
           if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
+          if (typeof saved.sandboxMode === "boolean") setSandboxMode(saved.sandboxMode);
+          if (typeof saved.isOwner === "boolean") setIsOwner(saved.isOwner);
         }
       } catch {
         persistenceEnabled.current = false;
@@ -315,7 +332,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
               }],
               decisions: previous.pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })),
               changelog: [{
-                id: newId(), actor: "Ops Manager", action: incompleteFloaterMigration ? "demo-floater-repair" : "demo-seed-migration",
+                id: newId(), actor: auditIdentity.current.email || "Ops Manager", actorEmail: auditIdentity.current.email || undefined, actorMethod: auditIdentity.current.method, action: incompleteFloaterMigration ? "demo-floater-repair" : "demo-seed-migration",
                 detail: [
                   legacyFourFloaters ? "Added four trained floaters and balanced demo backup assignments to a maximum of two processes per floater per date." : "",
                   incompleteFloaterMigration ? "Rebalanced demo backup assignments across all eight floaters and regenerated coverage." : "",
@@ -348,6 +365,40 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // Keep the saved roster usable if metrics refresh is temporarily unavailable.
           }
+        }
+        const preferredMonth = preferredMonthFromBrowser();
+        if (preferredMonth !== snapshot.config.month) {
+          const canonical = await callEngine<DemoPayload>({ op: "demo", month: preferredMonth });
+          const recurringRules = snapshot.config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to);
+          const monthRules = canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to);
+          const nextConfig: EngineConfig = {
+            ...snapshot.config,
+            month: preferredMonth,
+            coverage_rules: [...recurringRules, ...monthRules],
+            holidays: canonical.config.holidays,
+            leaves: canonical.config.leaves
+          };
+          const previousMonth = previousMonthOf(preferredMonth);
+          const previousSnapshot = [...snapshot.versions].reverse().find((item) => item.month === previousMonth);
+          const previousEntries = snapshot.config.month === previousMonth ? snapshot.entries : previousSnapshot?.entries ?? [];
+          const firstDay = new Date(`${preferredMonth}-01T00:00:00Z`);
+          const historyStart = new Date(firstDay.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+          const historyEntries = previousEntries.filter((entry) => entry.date >= historyStart && entry.date < `${preferredMonth}-01`);
+          const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
+            op: "generate", config: nextConfig, history_entries: historyEntries
+          });
+          snapshot = {
+            ...snapshot,
+            month: preferredMonth,
+            config: nextConfig,
+            entries: generated.entries,
+            issues: generated.unresolved_issues,
+            metrics: generated.metrics,
+            trace: generated.trace,
+            demo_gap: canonical.demo_gap
+          };
+          savePreferredMonth(preferredMonth);
+          skipNextWorkspaceSave.current = true;
         }
         setBrands(snapshot.brands);
         setPods(snapshot.pods);
@@ -382,6 +433,16 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
           : snapshot.pods[0]?.id ?? "pod1");
         setEmployeeId(signedInEmployee);
         setPersistenceStatus("SAVED");
+        const loadedSnapshot: WorkspaceSnapshot = {
+          month: snapshot.config.month, brands: snapshot.brands, pods: snapshot.pods, config: snapshot.config,
+          demo_gap: currentDemoGap, entries: snapshot.entries, issues: snapshot.issues, metrics: snapshot.metrics,
+          trace: snapshot.trace, version: snapshot.version, status: snapshot.status, versions: snapshot.versions,
+          changelog: snapshot.changelog, notices: snapshot.notices, decisions: snapshot.decisions,
+          demo_scenario_baseline: snapshot.demo_scenario_baseline
+        };
+        lastWorkspaceSaveFingerprint.current = migratedLegacyFloaters || migratedDemoPreferences
+          ? null
+          : workspaceSaveFingerprint(loadedSnapshot);
         setReady(true);
         if (migratedLegacyFloaters) setToast("Added the four missing demo floaters and regenerated the draft. The previous roster is saved in Versions and audit.");
         else if (migratedDemoPreferences) setToast("Updated the demo preferences and regenerated January 2027. The previous draft is saved in Versions and audit.");
@@ -393,8 +454,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (persistenceEnabled.current) setPersistenceStatus("SAVING");
-      const payload = await callEngine<DemoPayload>({ op: "demo" });
+      const preferredMonth = preferredMonthFromBrowser();
+      const payload = await callEngine<DemoPayload>({ op: "demo", month: preferredMonth });
       if (cancelled) return;
+      savePreferredMonth(preferredMonth);
       setBrands(payload.brands);
       setPods(payload.pods);
       setConfig(payload.config);
@@ -422,9 +485,18 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     if (!ready || !config || !metrics || !persistenceEnabled.current || (authEnabled && role !== "OPS_MANAGER")) return;
     const snapshot: WorkspaceSnapshot = {
       month: config.month, brands, pods, config, demo_gap: demoGap!, entries, issues, metrics, trace,
-      version, status, versions, changelog, notices, decisions,
+      version, status, versions, changelog, notices: notices.map((notice) => ({ ...notice, read: false })), decisions,
       demo_scenario_baseline: scenarioBaseline.current ?? undefined
     };
+    const fingerprint = workspaceSaveFingerprint(snapshot);
+    if (shouldSkipWorkspaceSaveForMonthView(skipNextWorkspaceSave.current)) {
+      skipNextWorkspaceSave.current = false;
+      lastWorkspaceSaveFingerprint.current = fingerprint;
+      return;
+    }
+    if (lastWorkspaceSaveFingerprint.current === fingerprint) return;
+    const previousFingerprint = lastWorkspaceSaveFingerprint.current;
+    lastWorkspaceSaveFingerprint.current = fingerprint;
     let cancelled = false;
     const timer = setTimeout(() => {
       setPersistenceStatus("SAVING");
@@ -440,6 +512,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         if (typeof saved.revision === "number") persistenceRevision.current = saved.revision;
         if (!cancelled) setPersistenceStatus("SAVED");
       }).catch((reason: unknown) => {
+        if (lastWorkspaceSaveFingerprint.current === fingerprint) lastWorkspaceSaveFingerprint.current = previousFingerprint;
         if (!cancelled) {
           setPersistenceStatus("ERROR");
           setToast(reason instanceof Error ? reason.message : "Workspace save failed.");
@@ -515,31 +588,32 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (nextMonth === config.month) return;
-    if (role !== "OPS_MANAGER") {
-      setToast("Only the Ops Manager can change the roster month.");
-      return;
-    }
     setBusy(true);
     try {
-      const nextConfig = { ...config, month: nextMonth };
+      const canonical = await callEngine<DemoPayload>({ op: "demo", month: nextMonth });
+      const nextConfig: EngineConfig = {
+        ...config,
+        month: nextMonth,
+        coverage_rules: [...config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to), ...canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to)],
+        holidays: canonical.config.holidays,
+        leaves: canonical.config.leaves
+      };
       const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
         op: "generate", config: nextConfig, history_entries: boundaryHistory(nextMonth), preference_weight: 1, fairness_weight: 1
       });
-      if (metrics) {
-        setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
-      }
+      skipNextWorkspaceSave.current = true;
+      savePreferredMonth(nextMonth);
       setConfig(nextConfig);
       setEntries(result.entries);
       setLastDiff([]);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
       setTrace(result.trace);
-      setVersion((current) => current + 1);
-      setStatus("DRAFT");
-      setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
+      setDemoGap(canonical.demo_gap);
       setComparison(null);
-      log("month-change", `Archived ${config.month}; generated ${nextMonth}.`);
-      setToast(`Generated a fresh ${nextMonth} draft. The previous month is saved in Versions and audit.`);
+      setToast(hasSeededConstraints(nextMonth)
+        ? `Showing ${nextMonth}. Month selection is a viewer preference; saved roster versions and approvals were not changed.`
+        : `Showing ${nextMonth} without seeded holidays or leave. Month selection did not change saved versions, approvals, or audit.`);
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Could not generate the selected month.");
     } finally {
@@ -819,6 +893,19 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
     await generate();
   }
 
+  async function resetWorkspace(scope: "mine" | "baseline") {
+    try {
+      const response = await fetch("/api/workspace-state/reset", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Workspace reset failed.");
+      window.location.reload();
+    } catch (reason) {
+      setToast(reason instanceof Error ? reason.message : "Workspace reset failed.");
+    }
+  }
+
   async function requestLeave(leave: Leave) {
     if (!config) return;
     let persistedNotice: Notice | undefined;
@@ -1032,9 +1119,9 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   }
 
   const value: RosterApi = {
-    ready, busy, persistenceStatus, authEnabled, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, lastDiff, metrics, trace, demoGap,
+    ready, busy, persistenceStatus, authEnabled, sandboxMode, isOwner, demoMode, scenarioApplied, error, toast, role, podId, employeeId, month: config?.month ?? "", brands, pods, config, entries, historyEntries: config ? boundaryHistory(config.month) : [], issues, lastDiff, metrics, trace, demoGap,
     version, status, versions, changelog, notices, decisions, comparison, setRole, setPodId, setEmployeeId, setMonth, restoreVersion, dismissToast: () => setToast(""),
-    generate, comparePlans, usePlan, validateEntries, editCell, injectTestError, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup,
+    generate, comparePlans, usePlan, validateEntries, editCell, injectTestError, loadCandidates, applyCandidate, applyAbsenceScenario, resetScenario, updateConfig, updatePods, regenerateSetup, resetWorkspace,
     decideLeave, requestLeave, submitForApproval, reviewPod, quickApprovePod, publish, visibleNotices, actor,
     markAllRead: () => setReadNoticeIds(visibleNotices.filter((notice) => !notice.read).map((notice) => notice.id)),
     markRead: (id: string) => setReadNoticeIds([id])

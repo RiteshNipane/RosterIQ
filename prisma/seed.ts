@@ -29,7 +29,6 @@ async function main() {
   await prisma.$transaction(async (tx) => {
     await tx.complianceIssueSnapshot.deleteMany();
     await tx.notification.deleteMany();
-    await tx.changeLog.deleteMany();
     await tx.rosterEntry.deleteMany();
     await tx.rosterVersion.deleteMany();
     await tx.leave.deleteMany();

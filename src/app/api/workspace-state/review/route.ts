@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { canUseDemoApproval } from "@/lib/demo-approval";
 import { prisma } from "@/lib/prisma";
+import { workspaceIdFor } from "@/lib/workspace-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,8 +39,54 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (linkedPodLead) {
+      const reviewed = await prisma.$transaction(async (tx) => {
+        const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+        if (!saved || !isRecord(saved.state)) throw new Error("WORKSPACE_MISSING");
+        const state = saved.state as Record<string, unknown>;
+        if (!Array.isArray(state.pods) || !Array.isArray(state.decisions)) throw new Error("WORKSPACE_MISSING");
+        if (state.status !== "PENDING_APPROVAL") throw new Error("REVIEW_NOT_PENDING");
+        const pods = state.pods.filter(isRecord);
+        const decisions = state.decisions.filter(isRecord);
+        const pod = pods.find((item) => item.lead_employee_id === session.user.employeeId);
+        if (!isRecord(pod) || typeof pod.id !== "string") throw new Error("POD_NOT_ASSIGNED");
+        const currentDecision = decisions.find((item) => item.pod_id === pod.id);
+        if (!isRecord(currentDecision) || currentDecision.status !== "PENDING") throw new Error("REVIEW_NOT_PENDING");
+        const prior = await tx.rosterApproval.findFirst({
+          where: { month: String(state.month), version: Number(state.version), podId: pod.id },
+          orderBy: { at: "desc" }
+        });
+        const latestSubmissionAt = (Array.isArray(state.changelog) ? state.changelog.filter(isRecord) : [])
+          .filter((item) => item.action === "submit" && typeof item.at === "string")
+          .map((item) => Date.parse(String(item.at)))
+          .filter(Number.isFinite)
+          .reduce((latest, at) => Math.max(latest, at), 0);
+        if (prior && (prior.decision !== "REJECTED" || latestSubmissionAt <= prior.at.getTime())) throw new Error("REVIEW_NOT_PENDING");
+        const podName = String(pod.name ?? "Pod");
+        const actorEmail = session.user.email ?? "unknown@example.invalid";
+        await tx.rosterApproval.create({ data: {
+          month: String(state.month), version: Number(state.version), podId: pod.id,
+          decision: String(body.decision), comment: String(body.comment), actorEmail,
+          actorMethod: session.user.actorMethod
+        } });
+        const noticeRecord = await tx.notification.create({ data: {
+          userRole: "OPS_MANAGER", type: "pod_reviewed", title: `${podName} ${String(body.decision).toLowerCase()} roster`,
+          body: body.comment ? String(body.comment) : `Roster version received ${String(body.decision).toLowerCase()} approval.`, link: "/approvals"
+        } });
+        const notice = {
+          id: noticeRecord.id, user_role: noticeRecord.userRole, recipient_employee_id: noticeRecord.recipientEmployeeId,
+          type: noticeRecord.type, title: noticeRecord.title, body: noticeRecord.body, link: noticeRecord.link,
+          read: false, created_at: noticeRecord.createdAt.toISOString()
+        };
+        return { notice, podName };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return NextResponse.json({ notice: reviewed.notice, podName: reviewed.podName });
+    }
+
+    const workspaceId = workspaceIdFor(session.user);
+    const sandboxMode = workspaceId !== "default";
     const updated = await prisma.$transaction(async (tx) => {
-      const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+      const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId } });
       if (!saved || !isRecord(saved.state)) throw new Error("WORKSPACE_MISSING");
       const state = saved.state;
       if (state.status !== "PENDING_APPROVAL" || !Array.isArray(state.pods) || !Array.isArray(state.decisions)) throw new Error("REVIEW_NOT_PENDING");
@@ -53,7 +100,7 @@ export async function POST(request: Request) {
       const podName = String(pod.name ?? "Pod");
       const auditLabel = "approved by Ops Manager (demo override)";
       const reviewComment = demoOverride ? auditLabel : body.comment;
-      const noticeRecord = await tx.notification.create({ data: {
+      const noticeRecord = sandboxMode ? null : await tx.notification.create({ data: {
         userRole: "OPS_MANAGER",
         type: "pod_reviewed",
         title: `${podName} ${String(body.decision).toLowerCase()} roster${demoOverride ? " (demo override)" : ""}`,
@@ -61,15 +108,15 @@ export async function POST(request: Request) {
         link: "/approvals"
       } });
       const notice = {
-        id: noticeRecord.id,
-        user_role: noticeRecord.userRole,
-        recipient_employee_id: noticeRecord.recipientEmployeeId,
-        type: noticeRecord.type,
-        title: noticeRecord.title,
-        body: noticeRecord.body,
-        link: noticeRecord.link,
+        id: noticeRecord?.id ?? `sandbox-notice-${crypto.randomUUID()}`,
+        user_role: noticeRecord?.userRole ?? "OPS_MANAGER",
+        recipient_employee_id: noticeRecord?.recipientEmployeeId ?? null,
+        type: noticeRecord?.type ?? "pod_reviewed",
+        title: noticeRecord?.title ?? `${podName} ${String(body.decision).toLowerCase()} roster${demoOverride ? " (demo override)" : ""}`,
+        body: noticeRecord?.body ?? (demoOverride ? `${auditLabel} for ${podName}.` : body.comment ? String(body.comment) : `Roster version received ${String(body.decision).toLowerCase()} approval.`),
+        link: noticeRecord?.link ?? "/approvals",
         read: false,
-        created_at: noticeRecord.createdAt.toISOString()
+        created_at: noticeRecord?.createdAt.toISOString() ?? new Date().toISOString()
       };
       const nextState = {
         ...state,
@@ -79,12 +126,12 @@ export async function POST(request: Request) {
           : item),
         changelog: [
           ...(Array.isArray(state.changelog) ? state.changelog : []),
-          { id: crypto.randomUUID(), actor: demoOverride ? session.user.email ?? "Ops Manager" : session.user.email ?? session.user.employeeId, action: demoOverride ? "demo-approval-override" : "pod-review", detail: demoOverride ? `${auditLabel} for ${podName}.` : `${podName} ${body.decision}. ${body.comment}`, at: new Date().toISOString() }
+          { id: crypto.randomUUID(), actor: demoOverride ? session.user.email ?? "Ops Manager" : session.user.email ?? session.user.employeeId, actorEmail: session.user.email ?? "", actorMethod: session.user.actorMethod, action: demoOverride ? "demo-approval-override" : "pod-review", detail: demoOverride ? `${auditLabel} for ${podName}.` : `${podName} ${body.decision}. ${body.comment}`, at: new Date().toISOString() }
         ],
         notices: [...(Array.isArray(state.notices) ? state.notices : []), notice]
       };
       const updated = await tx.rosterWorkspaceState.update({
-        where: { workspaceId: "default" },
+        where: { workspaceId },
         data: { state: nextState as Prisma.InputJsonValue, revision: { increment: 1 } },
         select: { revision: true }
       });

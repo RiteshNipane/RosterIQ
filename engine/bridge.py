@@ -58,7 +58,7 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     op = str(payload.get("op") or "")
     history = [entry_from_dict(row) for row in payload.get("history_entries", [])]
     if op == "demo":
-        return demo_json()
+        return demo_json(str(payload["month"]) if payload.get("month") else None)
     if op == "generate":
         return _plain(generate_roster(
             config_from_dict(payload["config"]),

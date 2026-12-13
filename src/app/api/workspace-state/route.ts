@@ -1,7 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import type { Session } from "next-auth";
 import { prisma } from "@/lib/prisma";
+import { isOwnerEmail, workspaceIdFor } from "@/lib/workspace-access";
+import { writeSandboxSnapshot } from "@/lib/sandbox-snapshot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,24 +94,113 @@ export async function GET() {
     return NextResponse.json({ error: "This account is not linked to a roster employee." }, { status: 403 });
   }
   try {
-    const saved = await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+    const workspaceId = authRequired ? workspaceIdFor(session?.user) : "default";
+    let saved = await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId } });
+    if (!saved && workspaceId !== "default") {
+      const baseline = await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+      if (!baseline) return NextResponse.json({ error: "Roster workspace is not initialized. Run the database seed once." }, { status: 503 });
+      try {
+        saved = await prisma.rosterWorkspaceState.create({ data: { workspaceId, state: baseline.state as Prisma.InputJsonValue, revision: 1 } });
+      } catch {
+        // A concurrent first read may have created this user's sandbox.
+        saved = await prisma.rosterWorkspaceState.findUnique({ where: { workspaceId } });
+      }
+    }
     if (!saved && authRequired) return NextResponse.json({ error: "Roster workspace is not initialized. Run the database seed once." }, { status: 503 });
     if (!saved) return new NextResponse(null, { status: 204 });
+    let sourceState: unknown = saved.state;
+    if (authRequired && session?.user && isRecord(sourceState) && isRecord(sourceState.config)) {
+      const userId = session.user.id;
+      const isSharedWorkspace = workspaceId === "default";
+      const [readRows, dbLeaves, dbNotices, approvals] = await Promise.all([
+        prisma.notificationRead.findMany({ where: { userId }, select: { noticeId: true } }),
+        isSharedWorkspace
+          ? prisma.leave.findMany({ select: { employeeId: true, dateFrom: true, dateTo: true, type: true, status: true } })
+          : Promise.resolve([]),
+        isSharedWorkspace
+          ? prisma.notification.findMany({
+              where: session.user.role === "OPS_MANAGER"
+                ? { userRole: "OPS_MANAGER" }
+                : { recipientEmployeeId: session.user.employeeId ?? undefined },
+              orderBy: { createdAt: "desc" }, take: 200
+            })
+          : Promise.resolve([]),
+        isSharedWorkspace
+          ? prisma.rosterApproval.findMany({ where: { month: String(sourceState.month ?? "2027-01"), version: Number(sourceState.version ?? 1) }, orderBy: { at: "desc" } })
+          : Promise.resolve([])
+      ]);
+      const readIds = new Set(readRows.map((row) => row.noticeId));
+      const sourceConfig = sourceState.config;
+      const serializedLeaves = Array.isArray(sourceConfig.leaves) ? sourceConfig.leaves.filter(isRecord) : [];
+      const asDateText = (value: Date) => value.toISOString().slice(0, 10);
+      const leaveKey = (item: Record<string, unknown>) => `${item.employee_id}|${item.date_from}|${item.date_to}|${item.type}`;
+      const mergedLeaves = new Map(serializedLeaves.map((item) => [leaveKey(item), item]));
+      for (const leave of dbLeaves) {
+        const record = { employee_id: leave.employeeId, date_from: asDateText(leave.dateFrom), date_to: asDateText(leave.dateTo), type: leave.type, status: leave.status };
+        mergedLeaves.set(leaveKey(record), record);
+      }
+      const existingNotices: Record<string, unknown>[] = Array.isArray(sourceState.notices)
+        ? sourceState.notices.filter(isRecord).map((notice) => ({ ...notice, read: readIds.has(String(notice.id)) }))
+        : [];
+      const noticeById = new Map<string, Record<string, unknown>>(existingNotices.map((notice) => [String(notice.id), notice]));
+      for (const notice of dbNotices) {
+        noticeById.set(notice.id, {
+          id: notice.id, user_role: notice.userRole, recipient_employee_id: notice.recipientEmployeeId,
+          type: notice.type, title: notice.title, body: notice.body, link: notice.link,
+          read: readIds.has(notice.id), created_at: notice.createdAt.toISOString()
+        });
+      }
+      const oldAudit = Array.isArray(sourceState.changelog) ? sourceState.changelog.filter(isRecord) : [];
+      const latestSubmissionAt = oldAudit
+        .filter((item) => item.action === "submit" && typeof item.at === "string")
+        .map((item) => Date.parse(String(item.at)))
+        .filter(Number.isFinite)
+        .reduce((latest, at) => Math.max(latest, at), 0);
+      const currentCycleApprovals = approvals.filter((approval) => approval.at.getTime() > latestSubmissionAt);
+      const currentApprovalByPod = new Map<string, (typeof currentCycleApprovals)[number]>();
+      for (const approval of currentCycleApprovals) {
+        if (!currentApprovalByPod.has(approval.podId)) currentApprovalByPod.set(approval.podId, approval);
+      }
+      let decisions = Array.isArray(sourceState.decisions) ? sourceState.decisions.filter(isRecord) : [];
+      decisions = decisions.map((decision) => {
+        const approval = currentApprovalByPod.get(String(decision.pod_id));
+        return approval ? { ...decision, status: approval.decision, comment: approval.comment } : decision;
+      });
+      const approvalAudit = approvals.map((approval) => ({
+        id: `approval-${approval.id}`, actor: approval.actorEmail, actorEmail: approval.actorEmail, actorMethod: approval.actorMethod,
+        action: "pod-review", detail: `${approval.podId} ${approval.decision.toLowerCase()}. ${approval.comment}`,
+        at: approval.at.toISOString()
+      }));
+      const rejected = [...currentApprovalByPod.values()].some((approval) => approval.decision === "REJECTED");
+      const auditById = new Map(oldAudit.map((entry) => [String(entry.id ?? ""), entry]));
+      for (const entry of approvalAudit) auditById.set(String(entry.id), entry);
+      sourceState = {
+        ...sourceState,
+        status: sourceState.status === "PENDING_APPROVAL" && rejected ? "DRAFT" : sourceState.status,
+        config: { ...sourceConfig, leaves: [...mergedLeaves.values()] },
+        decisions,
+        changelog: [...auditById.values()].sort((left, right) => String(right.at).localeCompare(String(left.at))),
+        notices: [...noticeById.values()]
+      };
+    }
     const state = authRequired && session?.user.role !== "OPS_MANAGER"
-      ? projectWorkspace(saved.state, session?.user.role ?? "EMPLOYEE", session?.user.employeeId ?? "")
-      : saved.state;
-    return NextResponse.json({ state, revision: saved.revision, updatedAt: saved.updatedAt.toISOString() });
+      ? projectWorkspace(sourceState, session?.user.role ?? "EMPLOYEE", session?.user.employeeId ?? "")
+      : sourceState;
+    return NextResponse.json({ state, revision: saved.revision, updatedAt: saved.updatedAt.toISOString(), sandboxMode: workspaceId !== "default", isOwner: isOwnerEmail(session?.user.email) });
   } catch {
     return NextResponse.json({ error: "RosterIQ database is unavailable. Check DATABASE_URL and apply the Prisma migration." }, { status: 503 });
   }
 }
 
 export async function PUT(request: Request) {
+  let session: Session | null = null;
   if (authRequired) {
-    const session = await auth();
+    session = await auth();
     if (!session?.user) return NextResponse.json({ error: "Sign in is required." }, { status: 401 });
     if (session.user.role !== "OPS_MANAGER") return NextResponse.json({ error: "Only the ops manager can change the roster workspace." }, { status: 403 });
   }
+  const workspaceId = authRequired ? workspaceIdFor(session?.user) : "default";
+  const sandboxMode = workspaceId !== "default";
   try {
     const raw = await request.text();
     if (raw.length > 5_000_000) return NextResponse.json({ error: "Workspace state exceeds the 5 MB limit." }, { status: 413 });
@@ -131,8 +223,20 @@ export async function PUT(request: Request) {
       }
     }
     const saved = await prisma.$transaction(async (tx) => {
-      const current = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
+      const current = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId } });
       if ((!current && expectedRevision !== null) || (current && current.revision !== expectedRevision)) throw new Error("REVISION_CONFLICT");
+
+      if (sandboxMode) {
+        return writeSandboxSnapshot(current, expectedRevision, async (action, nextRevision) => {
+          if (action === "create") return tx.rosterWorkspaceState.create({ data: { workspaceId, state: state as Prisma.InputJsonValue, revision: nextRevision } });
+          const changed = await tx.rosterWorkspaceState.updateMany({
+            where: { workspaceId, revision: expectedRevision! },
+            data: { state: state as Prisma.InputJsonValue, revision: nextRevision }
+          });
+          if (changed.count !== 1) throw new Error("REVISION_CONFLICT");
+          return tx.rosterWorkspaceState.findUniqueOrThrow({ where: { workspaceId } });
+        });
+      }
 
       const podIds = new Set<string>();
       const validPods = pods.filter((pod): pod is Record<string, unknown> & { id: string; name: string } =>
@@ -199,14 +303,14 @@ export async function PUT(request: Request) {
       const obsoletePodIds = currentPods.filter((pod) => !podIds.has(pod.id)).map((pod) => pod.id);
       if (obsoletePodIds.length) await tx.pod.deleteMany({ where: { id: { in: obsoletePodIds } } });
       if (!current) {
-        return tx.rosterWorkspaceState.create({ data: { workspaceId: "default", state: state as Prisma.InputJsonValue, revision: 1 } });
+        return tx.rosterWorkspaceState.create({ data: { workspaceId, state: state as Prisma.InputJsonValue, revision: 1 } });
       }
       const changed = await tx.rosterWorkspaceState.updateMany({
-        where: { workspaceId: "default", revision: expectedRevision! },
+        where: { workspaceId, revision: expectedRevision! },
         data: { state: state as Prisma.InputJsonValue, revision: { increment: 1 } }
       });
       if (changed.count !== 1) throw new Error("REVISION_CONFLICT");
-      return tx.rosterWorkspaceState.findUniqueOrThrow({ where: { workspaceId: "default" } });
+      return tx.rosterWorkspaceState.findUniqueOrThrow({ where: { workspaceId } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 });
     return NextResponse.json({ revision: saved.revision, updatedAt: saved.updatedAt.toISOString() });
   } catch (error) {

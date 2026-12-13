@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { workspaceIdFor } from "@/lib/workspace-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +34,8 @@ export async function POST(request: Request) {
   const dateFrom = body.date_from as string;
   const dateTo = body.date_to as string;
   const leaveType = body.type as "PLANNED" | "COMPOFF" | "SICK";
+  const workspaceId = workspaceIdFor(session.user);
+  const sandboxMode = workspaceId !== "default";
   if (session.user.role !== "OPS_MANAGER" && employeeId !== session.user.employeeId) {
     return NextResponse.json({ error: "You can request leave only for your linked employee account." }, { status: 403 });
   }
@@ -41,10 +44,6 @@ export async function POST(request: Request) {
     const created = await prisma.$transaction(async (tx) => {
       const employee = await tx.employee.findUnique({ where: { id: employeeId }, select: { id: true, name: true } });
       if (!employee) throw new Error("EMPLOYEE_MISSING");
-      const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
-      const state = saved?.state;
-      if (!isRecord(state) || !isRecord(state.config)) throw new Error("WORKSPACE_MISSING");
-      const config = state.config;
       const leave = {
         employee_id: employeeId,
         date_from: dateFrom,
@@ -52,47 +51,62 @@ export async function POST(request: Request) {
         type: leaveType,
         status: "PENDING" as const
       };
-      const previousLeaves = Array.isArray(config.leaves) ? config.leaves as unknown[] : [];
-      const existing = previousLeaves.some((item: unknown) => isRecord(item)
-        && item.employee_id === leave.employee_id && item.date_from === leave.date_from && item.date_to === leave.date_to && item.type === leave.type && item.status === "PENDING");
+      let record: { id: string };
+      if (sandboxMode) {
+        const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId } });
+        const state = saved?.state;
+        if (!isRecord(state) || !isRecord(state.config)) throw new Error("WORKSPACE_MISSING");
+        const config = state.config;
+        const previousLeaves = Array.isArray(config.leaves) ? config.leaves as unknown[] : [];
+        const existing = previousLeaves.some((item: unknown) => isRecord(item)
+          && item.employee_id === leave.employee_id && item.date_from === leave.date_from && item.date_to === leave.date_to && item.type === leave.type && item.status === "PENDING");
+        if (existing) throw new Error("LEAVE_EXISTS");
+        record = { id: `sandbox-${crypto.randomUUID()}` };
+        const notice = {
+          id: `sandbox-notice-${crypto.randomUUID()}`, user_role: "OPS_MANAGER", recipient_employee_id: null,
+          type: "leave_requested", title: `${employee.name} requested leave`,
+          body: `${leave.type} leave from ${leave.date_from} to ${leave.date_to}.`, link: "/setup",
+          read: false, created_at: new Date().toISOString()
+        };
+        await tx.rosterWorkspaceState.update({
+          where: { workspaceId },
+          data: {
+            state: {
+              ...state,
+              config: { ...config, leaves: [...previousLeaves, leave] },
+              notices: [...(Array.isArray(state.notices) ? state.notices : []), notice]
+            } as Prisma.InputJsonValue,
+            revision: { increment: 1 }
+          }
+        });
+        return { record, notice, revision: undefined };
+      }
+
+      const existing = await tx.leave.findFirst({ where: {
+        employeeId: leave.employee_id, dateFrom: date(dateFrom), dateTo: date(dateTo), type: leave.type, status: "PENDING"
+      }, select: { id: true } });
       if (existing) throw new Error("LEAVE_EXISTS");
-      const record = await tx.leave.create({ data: {
-        employeeId: leave.employee_id,
-          dateFrom: date(dateFrom),
-          dateTo: date(dateTo),
-        type: leave.type,
-        status: "PENDING"
-      } });
-      const noticeRecord = await tx.notification.create({ data: {
-        userRole: "OPS_MANAGER",
-        type: "leave_requested",
-        title: `${employee.name} requested leave`,
-        body: `${leave.type} leave from ${leave.date_from} to ${leave.date_to}.`,
-        link: "/setup"
+      record = await tx.leave.create({ data: {
+        employeeId: leave.employee_id, dateFrom: date(dateFrom), dateTo: date(dateTo), type: leave.type, status: "PENDING"
+      }, select: { id: true } });
+      const noticeRecord = sandboxMode ? null : await tx.notification.create({ data: {
+        userRole: "OPS_MANAGER", type: "leave_requested", title: `${employee.name} requested leave`,
+        body: `${leave.type} leave from ${leave.date_from} to ${leave.date_to}.`, link: "/setup"
       } });
       const notice = {
-        id: noticeRecord.id,
-        user_role: noticeRecord.userRole,
-        recipient_employee_id: noticeRecord.recipientEmployeeId,
-        type: noticeRecord.type,
-        title: noticeRecord.title,
-        body: noticeRecord.body,
-        link: noticeRecord.link,
+        id: noticeRecord?.id ?? `sandbox-notice-${crypto.randomUUID()}`,
+        user_role: noticeRecord?.userRole ?? "OPS_MANAGER",
+        recipient_employee_id: noticeRecord?.recipientEmployeeId ?? null,
+        type: noticeRecord?.type ?? "leave_requested",
+        title: noticeRecord?.title ?? `${employee.name} requested leave`,
+        body: noticeRecord?.body ?? `${leave.type} leave from ${leave.date_from} to ${leave.date_to}.`,
+        link: noticeRecord?.link ?? "/setup",
         read: false,
-        created_at: noticeRecord.createdAt.toISOString()
+        created_at: noticeRecord?.createdAt.toISOString() ?? new Date().toISOString()
       };
-      const workspace = await tx.rosterWorkspaceState.update({
-        where: { workspaceId: "default" },
-        data: {
-          state: {
-            ...state,
-            config: { ...config, leaves: [...previousLeaves, leave] },
-            notices: [...(Array.isArray(state.notices) ? state.notices : []), notice]
-          } as Prisma.InputJsonValue,
-          revision: { increment: 1 }
-        }
-      });
-      return { record, notice, revision: workspace.revision };
+      // Employee leave requests are their own relational records. They must not
+      // rewrite the published/shared roster snapshot or bump its revision.
+      return { record, notice, revision: undefined };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return NextResponse.json({ id: created.record.id, notice: created.notice, revision: created.revision }, { status: 201 });
   } catch (error) {
@@ -119,9 +133,19 @@ export async function PATCH(request: Request) {
   const dateTo = body.date_to as string;
   const leaveType = body.type as "PLANNED" | "COMPOFF" | "SICK";
   const decision = body.decision as "APPROVED" | "REJECTED";
+  const workspaceId = workspaceIdFor(session.user);
+  const sandboxMode = workspaceId !== "default";
   try {
     const changed = await prisma.$transaction(async (tx) => {
-      const result = await tx.leave.updateMany({
+      const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId } });
+      const state = saved?.state;
+      if (!isRecord(state) || !isRecord(state.config)) throw new Error("WORKSPACE_MISSING");
+      const config = state.config;
+      const existingLeaves = Array.isArray(config.leaves) ? config.leaves as unknown[] : [];
+      const matchingLeave = existingLeaves.some((item: unknown) => isRecord(item)
+        && item.employee_id === employeeId && item.date_from === dateFrom && item.date_to === dateTo && item.type === leaveType && item.status === "PENDING");
+      if (sandboxMode && !matchingLeave) throw new Error("LEAVE_NOT_PENDING");
+      const result = sandboxMode ? { count: 1 } : await tx.leave.updateMany({
         where: {
           employeeId,
           dateFrom: date(dateFrom),
@@ -132,17 +156,12 @@ export async function PATCH(request: Request) {
         data: { status: decision }
       });
       if (!result.count) throw new Error("LEAVE_NOT_PENDING");
-      const saved = await tx.rosterWorkspaceState.findUnique({ where: { workspaceId: "default" } });
-      const state = saved?.state;
-      if (!isRecord(state) || !isRecord(state.config)) throw new Error("WORKSPACE_MISSING");
-      const config = state.config;
-      const existingLeaves = Array.isArray(config.leaves) ? config.leaves as unknown[] : [];
       const leaves = existingLeaves.map((item: unknown) => isRecord(item)
         && item.employee_id === employeeId && item.date_from === dateFrom && item.date_to === dateTo && item.type === leaveType
         ? { ...item, status: decision }
         : item);
       const workspace = await tx.rosterWorkspaceState.update({
-        where: { workspaceId: "default" },
+        where: { workspaceId },
         data: { state: { ...state, config: { ...config, leaves } } as Prisma.InputJsonValue, revision: { increment: 1 } }
       });
       return { count: result.count, revision: workspace.revision };

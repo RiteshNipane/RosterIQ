@@ -6,7 +6,7 @@ The 1920×1080 MP4 has a three-second title card, 26 captioned scenes, and an En
 
 ## Reviewer quick path
 
-1. Sign in as Ops Manager and open **Roster workspace**.
+1. Sign in as an Ops Manager. A Google account in `REVIEWER_EMAILS` opens a private sandbox; an account in `OWNER_EMAILS` opens the shared baseline. Open **Roster workspace**.
 2. Review the January KPIs and the **Why preferences are N%** explanation.
 3. Inspect **Single-owner Sunday leave**, apply and revalidate it, and check the affected notices.
 4. Compare the three-employee and multi-brand capacity previews.
@@ -66,6 +66,9 @@ The 1920×1080 MP4 has a three-second title card, 26 captioned scenes, and an En
 ## Recording notes
 
 - January is the seeded month. The first qualifying Sunday is selected from the generated roster; with the current seed it is 10 January 2027.
+- Reviewer walkthrough changes remain in that reviewer's private sandbox; use **Reset my sandbox** to copy a fresh baseline before another walkthrough.
+- Use an owner account only when explicitly demonstrating the shared baseline reset. Owner reset also clears shared leaves, notifications, and approvals while preserving accounts and login history.
+- January and February 2027 have seeded holidays and leaves. Other months are previews without seeded constraints; coverage health is not certified there.
 - Capacity previews are read-only. Roster state changes only after **Apply and revalidate** or another explicit manager action.
 - The test error and quick pod approvals exist only when `DEMO_MODE=true`. The override is explicitly logged as “approved by Ops Manager (demo override)”.
 - The four required 2D Insights views are included. The optional 3D coverage terrain was intentionally dropped.
