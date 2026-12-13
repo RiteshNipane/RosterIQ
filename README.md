@@ -33,14 +33,14 @@ The 4:22 narrated walkthrough is linked above. It is a montage of genuine captur
 
 ### Hardening migration and operations
 
-This branch adds a migration for login events, pod approval records, per-user notification read receipts, and removal of the unused empty `ChangeLog` table. Review and apply it in the intended environment before deploying the branch:
+The migration adds login events, pod approval records, per-user notification read receipts, and removes the unused empty `ChangeLog` table. Vercel Production builds now run `prisma migrate deploy` before building and seed the initial roster only when the workspace and all roster tables are empty. Preview builds skip database operations. The seed refuses to replace partial roster data if the workspace snapshot is missing.
 
 ```powershell
 npm run db:deploy
 npm run db:generate
 ```
 
-For a new database only, initialize the roster using the existing seed procedure after the migration. Do not run the seed or shared reset script against a database whose contents you need to preserve. To reset intentionally, use the owner control above, or locally run `npm run db:reset-demo -- --confirm` with the intended `DATABASE_URL`; that command also clears shared workflow records. The script never resets accounts, passwords, login history, or reviewer sandboxes.
+For local or manually managed databases, run `npm run db:deploy`, `npm run db:generate`, then `npm run db:seed`. The seed skips an existing workspace and refuses to overwrite orphaned roster records. To reset intentionally, use the owner control above, or locally run `npm run db:reset-demo -- --confirm` with the intended `DATABASE_URL`; that command also clears shared workflow records. The script never resets accounts, passwords, login history, or reviewer sandboxes.
 
 Set `REVIEWER_EMAILS` and `OWNER_EMAILS` as comma-separated email lists in the host's encrypted environment settings. `OWNER_EMAILS` should contain the project owner's address. Blank examples are in `.env.example`; real addresses belong only in the hosting provider settings or ignored local `.env`.
 

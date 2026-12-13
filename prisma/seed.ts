@@ -9,6 +9,26 @@ async function main() {
     console.log("RosterIQ workspace already exists; skipping the demo seed to preserve live data.");
     return;
   }
+  const existingRosterCounts = await prisma.$transaction([
+    prisma.complianceIssueSnapshot.count(),
+    prisma.notification.count(),
+    prisma.rosterEntry.count(),
+    prisma.rosterVersion.count(),
+    prisma.leave.count(),
+    prisma.assignment.count(),
+    prisma.coverageRule.count(),
+    prisma.employeePreference.count(),
+    prisma.holiday.count(),
+    prisma.process.count(),
+    prisma.brand.count(),
+    prisma.employee.count(),
+    prisma.pod.count(),
+    prisma.rosterApproval.count(),
+    prisma.notificationRead.count()
+  ]);
+  if (existingRosterCounts.some((count) => count > 0)) {
+    throw new Error("Roster records exist without a workspace snapshot. Refusing to replace existing data with the demo seed.");
+  }
   const payload = JSON.parse(execFileSync("python", ["-m", "engine.cli"], { cwd: process.cwd(), encoding: "utf8" })) as {
     month: string;
     brands: Array<{ id: string; name: string }>;
