@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRoster } from "@/lib/roster-context";
+import { hasSeededConstraints } from "@/lib/demo-range";
 import { callEngine } from "@/lib/engine-client";
 import { RosterInsights } from "@/components/insights";
 import type { Candidate, CoverageCell, DemoGap, EntryStatus, Issue, RosterCellDiff } from "@/lib/types";
@@ -117,7 +118,9 @@ export function Workspace() {
   }));
   const visibleEntryCount = statusMix.reduce((total, item) => total + item.count, 0);
 
-  const visibleIssues = roster.issues.filter((issue) =>
+  const seededMonth = hasSeededConstraints(roster.month);
+  const presentationIssues = useMemo(() => roster.issues.filter((issue) => seededMonth || issue.code !== "NO_COVERAGE"), [roster.issues, seededMonth]);
+  const visibleIssues = presentationIssues.filter((issue) =>
     (!issueBrand || issue.brand_id === issueBrand) && (!issueProcess || issue.process_id === issueProcess) && (!issueDate || issue.date === issueDate)
   );
   const errors = visibleIssues.filter((issue) => issue.severity === "ERROR");
@@ -222,7 +225,7 @@ export function Workspace() {
   function openCoverageInsight(cell: CoverageCell) {
     const process = config.processes.find((item) => item.id === cell.process_id);
     if (!process) return;
-    const issue = roster.issues.find((item) => item.severity === "ERROR" && item.process_id === cell.process_id && item.date === cell.date);
+    const issue = presentationIssues.find((item) => item.severity === "ERROR" && item.process_id === cell.process_id && item.date === cell.date);
     const allowedIds = new Set(config.employees.filter((employee) => roster.role === "OPS_MANAGER"
       || (roster.role === "POD_LEAD" ? employee.pod_id === roster.podId : employee.id === roster.employeeId)).map((employee) => employee.id));
     const assigned = config.assignments.find((assignment) => assignment.process_id === cell.process_id && allowedIds.has(assignment.employee_id))?.employee_id;
@@ -274,7 +277,7 @@ export function Workspace() {
       window.requestAnimationFrame(() => document.getElementById(`cell-${employeeId}-${day}`)?.scrollIntoView({ block: "center", inline: "center" }));
     }
     if (issueCode && day) {
-      const issue = roster.issues.find((item) => item.code === issueCode && item.date === day && (!processId || item.process_id === processId));
+      const issue = presentationIssues.find((item) => item.code === issueCode && item.date === day && (!processId || item.process_id === processId));
       if (issue) {
         setIssueBrand(issue.brand_id ?? "");
         setIssueProcess(issue.process_id ?? "");
@@ -289,7 +292,7 @@ export function Workspace() {
       }
     }
     window.history.replaceState({}, "", `${url.pathname}${url.hash}`);
-  }, [roster.ready, roster.issues, config, roster.entries, roster.demoGap?.employee_id, roster.employeeId, roster.historyEntries]);
+  }, [roster.ready, roster.issues, config, roster.entries, roster.demoGap?.employee_id, roster.employeeId, roster.historyEntries, presentationIssues]);
 
   function getExportPayload() {
     const allowedEmployees = config.employees.filter((employee) => roster.role === "OPS_MANAGER"
@@ -297,7 +300,7 @@ export function Workspace() {
     const allowedEmployeeIds = new Set(allowedEmployees.map((employee) => employee.id));
     const allowedProcessIds = new Set(config.assignments.filter((assignment) => allowedEmployeeIds.has(assignment.employee_id)).map((assignment) => assignment.process_id));
     const entries = roster.entries.filter((entry) => allowedEmployeeIds.has(entry.employee_id));
-    const issues = roster.issues.filter((issue) => roster.role === "OPS_MANAGER"
+    const issues = presentationIssues.filter((issue) => roster.role === "OPS_MANAGER"
       || (!!issue.employee_id && allowedEmployeeIds.has(issue.employee_id))
       || (!!issue.process_id && allowedProcessIds.has(issue.process_id)));
     return { config, entries, issues, pods: roster.pods, brands: roster.brands };
@@ -360,7 +363,7 @@ export function Workspace() {
   const brandProcesses = config.processes.filter((process) => !brandId || process.brand_id === brandId);
   const coverageProcesses = brandProcesses.filter((process) => process.active && (!processId || process.id === processId));
   const coverageByKey = new Map(coverageRows.map((cell) => [`${cell.process_id}|${cell.date}`, cell]));
-  const gapDates = new Set(roster.issues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
+  const gapDates = new Set(presentationIssues.filter((issue) => issue.severity === "ERROR").map((issue) => issue.date));
 
   async function inspectScenario(key: ScenarioKey) {
     setScenarioLoading(true);
@@ -392,7 +395,7 @@ export function Workspace() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Monthly coverage plan</h2>
-          <p className="text-sm text-slate-500">Python engine · separate validator · {roster.metrics?.warning_count ?? 0} warnings · fairness {roster.metrics?.fairness_score ?? "—"}</p>
+          <p className="text-sm text-slate-500">Python engine · separate validator · {errors.length} blocking · {warnings.length} advisory · fairness {roster.metrics?.fairness_score ?? "—"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {roster.role === "OPS_MANAGER" && <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={roster.busy} onClick={() => setShowGenerate(true)}>Generate</button>}
@@ -404,8 +407,8 @@ export function Workspace() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ["Coverage met", roster.metrics ? `${roster.metrics.coverage_pct}%` : "—"],
-          ["Hard errors", roster.metrics ? String(roster.metrics.error_count) : "—"],
+          ["Coverage met", seededMonth && roster.metrics ? `${roster.metrics.coverage_pct}%` : "—"],
+          [seededMonth ? "Blocking errors" : "Blocking errors (preview)", String(errors.length)],
           ["Fairness", roster.metrics ? `${roster.metrics.fairness_score}/100` : "—"],
           ["Preferences", roster.metrics ? `${roster.metrics.preference_satisfaction_pct}%` : "—"]
         ].map(([label, value]) => <article key={label} className="rounded-2xl border border-emerald-950/10 bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>)}
@@ -525,7 +528,7 @@ export function Workspace() {
         brandFilter={brandId}
         processFilter={processId}
         coverage={coverageRows}
-        issues={roster.issues}
+        issues={presentationIssues}
         metrics={roster.metrics}
         lastDiff={roster.lastDiff}
         role={roster.role}
@@ -667,7 +670,7 @@ export function Workspace() {
       {view !== "insights" && <section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
         <div className="rounded-2xl border border-emerald-950/10 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold">Issues · {errors.length} errors · {warnings.length} warnings</h3>
+            <h3 className="font-semibold">Issues · Blocking {errors.length} · Advisory {warnings.length}</h3>
             <div className="flex gap-2">
               <select aria-label="Issue brand" value={issueBrand} onChange={(event) => setIssueBrand(event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="">All brands</option>{roster.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
               <input aria-label="Issue date" value={issueDate} onChange={(event) => setIssueDate(event.target.value)} placeholder="YYYY-MM-DD" className="w-28 rounded border px-2 py-1 text-xs" />
@@ -675,7 +678,7 @@ export function Workspace() {
             </div>
           </div>
           <div className="mt-3 rounded-xl bg-canvas p-3">
-            <p className="text-xs font-semibold">Warnings by type</p>
+            <p className="text-xs font-semibold">Advisory warnings by type</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {warningCounts.map(([code, count]) => <button key={code} aria-pressed={warningFilter === code} onClick={() => {
                 setWarningFilter((current) => current === code ? null : code);

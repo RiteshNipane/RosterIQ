@@ -63,7 +63,7 @@ test("demo publish-gate search does not inject into a roster that already has ha
 test("demo publish-gate search skips locked and non-working cells", async () => {
   const input: Entry[] = [
     { employee_id: "e1", date: "2027-01-04", status: "WORK", source: "GENERATED", locked: true },
-    { employee_id: "e2", date: "2027-01-05", status: "LEAVE", source: "APPROVED", locked: false }
+    { employee_id: "e2", date: "2027-01-05", status: "LEAVE", source: "GENERATED", locked: false }
   ];
   let validationCalls = 0;
   const result = await findDemoGateError(input, candidates, async () => {

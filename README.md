@@ -12,7 +12,7 @@ RosterIQ is a roster planning prototype for teams that cover multiple brands and
 
 ## Reviewer quickstart (3 minutes)
 
-1. Sign in at [/login](https://roster-iq-ten.vercel.app/login) with the Ops Manager demo account. The demo email is listed below; the project owner shares its password separately.
+1. Sign in at [/login](https://roster-iq-ten.vercel.app/login) with a Google account listed in `REVIEWER_EMAILS` or the Ops Manager demo credential. Reviewer accounts open a private sandbox; an email in `OWNER_EMAILS` opens the shared baseline.
 2. Open **Roster workspace**. Review the coverage, hard-error, fairness, and preference KPIs, then expand **Why preferences are N%** to see the reasons behind missed preferred days.
 3. Select **Single-owner Sunday leave** and inspect the Sunday capacity preview. Use **Apply and revalidate** to apply the absence and check the validator result and affected notices.
 4. Compare **One of three on leave** with **Multi-brand employee absent**. The latter shows the complete brand/process blast radius and any trained cover candidates.
@@ -21,13 +21,36 @@ RosterIQ is a roster planning prototype for teams that cover multiple brands and
 
 The 4:22 narrated walkthrough is linked above. It is a montage of genuine captures from the local demo interface with an added title card, matching captions, and English voiceover; it is not a continuous screen recording. Demo mode is clearly badged and the test error never writes to production unless the Ops Manager explicitly chooses a live roster action.
 
+## For reviewers
+
+- **Google access:** the project owner must add a reviewer's Google address to the host's `REVIEWER_EMAILS` setting. Reviewer addresses are also accepted by the OAuth allowlist and are promoted to Ops Manager on each Google sign-in, including accounts that previously had the Employee role. Do not put passwords or OAuth secrets in the repository.
+- **Private workspace:** reviewer Ops Manager accounts receive a personal sandbox cloned from the shared baseline. Roster edits, test errors, demo approvals, and sandbox leave requests stay in that account's workspace. The tag **Sandbox - changes are private to you** identifies this mode. It cannot publish to or overwrite the shared baseline.
+- **Owner access:** configure the project owner's Google address in `OWNER_EMAILS`. Owners use the shared baseline and can see the **Reset demo data** control. Other reviewers cannot reset or edit that baseline.
+- **Month selection:** the app always opens on January 2027 unless the viewer chooses another month. That choice is saved in the browser URL/local storage and does not update the shared workspace revision or audit history. January and February 2027 have seeded leaves and holidays. Other months remain viewable as **No seeded constraints** previews; their coverage health is not certified. Use **Back to Jan 2027** to return to the scored demo.
+- **Reviewer sandbox reset:** select **Reset my sandbox** and confirm to copy the current shared baseline into your private workspace.
+- **Shared demo reset:** only an owner should select **Reset demo data**. It restores January 2027 as published v1 with 100% coverage and zero hard errors, and clears shared leave requests, notifications, notification read receipts, and pod approvals. It preserves user accounts, password hashes, login history, and private reviewer sandboxes.
+- **Login and audit history:** Ops Managers can open **Admin activity**. It shows the latest 100 Google/password sign-in attempts and roster audit events with times in IST. Passwords and IP addresses are not recorded; the browser user-agent string is retained for sign-in diagnostics.
+
+### Hardening migration and operations
+
+This branch adds a migration for login events, pod approval records, per-user notification read receipts, and removal of the unused empty `ChangeLog` table. Review and apply it in the intended environment before deploying the branch:
+
+```powershell
+npm run db:deploy
+npm run db:generate
+```
+
+For a new database only, initialize the roster using the existing seed procedure after the migration. Do not run the seed or shared reset script against a database whose contents you need to preserve. To reset intentionally, use the owner control above, or locally run `npm run db:reset-demo -- --confirm` with the intended `DATABASE_URL`; that command also clears shared workflow records. The script never resets accounts, passwords, login history, or reviewer sandboxes.
+
+Set `REVIEWER_EMAILS` and `OWNER_EMAILS` as comma-separated email lists in the host's encrypted environment settings. `OWNER_EMAILS` should contain the project owner's address. Blank examples are in `.env.example`; real addresses belong only in the hosting provider settings or ignored local `.env`.
+
 ## Local development quick start
 
 1. Install JavaScript dependencies: `npm install`.
 2. Check Python 3.12+ is available (`python --version`). The engine runtime uses the standard library.
 3. Run the UI: `npm run dev`. The Next API route starts the Python bridge for each engine request.
 4. Open `http://localhost:3000`. The demo roster is for January 2027.
-5. To run the tests: `npm test` (57 Python engine tests and 6 TypeScript demo-control tests).
+5. To run the tests: `pytest engine/tests` and `npm test`; the final section below reports the counts from the current branch verification.
 
 To run the standalone Python API instead, start it in another terminal with `npm run dev:engine`; the browser bridge used in development does not require that long-running server.
 
@@ -37,7 +60,7 @@ For PostgreSQL persistence, run `npm run db:deploy`, `npm run db:generate`, then
 
 ### Production authentication and deployment
 
-Authentication uses Auth.js with Google OAuth and roster email/password credentials. Create Google OAuth web credentials and register the deployed origin plus its `/api/auth/callback/google` callback URL. Set `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_ALLOWED_EMAILS` (comma-separated Google account emails), `AUTH_OPS_MANAGER_EMAIL`, `AUTH_ENABLED=true`, and `AUTH_TRUST_HOST=true` in the hosting provider's encrypted environment settings. `AUTH_ALLOWED_EMAILS` restricts Google sign-ins. Link Google users to employee records in Team Setup; the employee's pod-lead assignment grants pod-lead access. The configured manager email and the separately provisioned demo manager credential receive Ops Manager access.
+Authentication uses Auth.js with Google OAuth and roster email/password credentials. Create Google OAuth web credentials and register the deployed origin plus its `/api/auth/callback/google` callback URL. Set `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_ALLOWED_EMAILS` (comma-separated Google account emails), `AUTH_OPS_MANAGER_EMAIL`, `REVIEWER_EMAILS`, `OWNER_EMAILS`, `AUTH_ENABLED=true`, and `AUTH_TRUST_HOST=true` in the hosting provider's encrypted environment settings. `AUTH_ALLOWED_EMAILS` restricts ordinary Google sign-ins; reviewer and owner lists are accepted as well. Reviewer addresses are promoted to sandbox Ops Managers; owner addresses are promoted to shared-workspace owners. Link other Google users to employee records in Team Setup; the employee's pod-lead assignment grants pod-lead access.
 
 ### Demo sign-ins
 
@@ -87,7 +110,7 @@ The demo seed contains 38 employees, 4 pods, 25 brands, 51 processes, and 1,178 
 
 | Brief requirement | Review | Evidence and remaining gap |
 |---|---|---|
-| Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; 57 Python and 6 TypeScript tests; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |
+| Pure deterministic scheduling engine, independent validator, hard-error publish gate | Met | Python engine in `engine/`; tests run with `pytest engine/tests` and `npm test`; generation, edits, resolutions, and publish use validation. The assessment permits any language and stack. |
 | 30+ employees, 4 pods, 25 brands, 80% single-owner seed | Met | Demo seed contains 38 / 4 / 25; 20 of 25 brands have one primary owner. |
 | Separate operating calendars and employee work/off entries | Met | Process calendars and coverage rules are distinct from employee roster entry statuses. |
 | Explain conflicts and recommend trained backups | Met for implemented flows | Issues include code, date, explanation, and suggestions; applying a candidate revalidates. The greedy scheduler is not a global optimizer. |
@@ -189,6 +212,10 @@ I would replace the greedy generator with a CP-SAT model that optimizes coverage
 - The generator has no shift/time model. An allocation total above 100% is a hard error because overlapping assignments cannot be justified by distinct shift times.
 - Demo `.local` login names cannot receive mail or password-reset links.
 - The greedy scheduler reports infeasibility; it does not run a global constraint solver or guarantee zero errors for arbitrary inputs.
+
+## Verification
+
+Verified on 2026-12-13: `pytest engine/tests` passes **59 tests**; `npm test` passes **59 Python tests and 19 TypeScript tests**; `npm run lint`, `npx tsc --noEmit`, and `npm run build` pass. The production build runs `prisma generate`, but verification did not connect to or modify a database. The new Prisma migration still needs to be applied in the intended deployment environment.
 
 ## Demo and approach notes
 

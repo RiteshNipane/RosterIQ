@@ -8,11 +8,12 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "python -m unittest discover -s engine/tests -v && tsx --test src/lib/demo-approval.test.ts src/lib/demo-gate.test.ts src/lib/demo-range.test.ts",
+    "test": "python -m unittest discover -s engine/tests -v && tsx --test src/lib/demo-approval.test.ts src/lib/demo-gate.test.ts src/lib/demo-range.test.ts src/lib/workspace-access.test.ts src/lib/auth-policy.test.ts src/lib/sandbox-snapshot.test.ts src/lib/reset-demo-state.test.ts src/lib/reset-shared-workflow.test.ts src/lib/login-events.test.ts src/lib/notice-access.test.ts src/lib/workspace-save.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "db:reset-demo": "tsx scripts/reset-demo.ts"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",

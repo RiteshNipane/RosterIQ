@@ -23,6 +23,7 @@ export function Shell({ children }: { children: ReactNode }) {
     ? new Date(`${roster.month}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" })
     : "Loading";
   const seededMonth = hasSeededConstraints(roster.month);
+  const navLinks = roster.role === "OPS_MANAGER" ? [...links, ["/admin/activity", "Admin activity"]] : links;
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -30,7 +31,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Link href="/" className="text-xl font-bold tracking-tight">RosterIQ <span className="text-moss">●</span></Link>
         <p className="mb-8 mt-2 text-xs text-slate-500">OPS CONTROL ROOM</p>
         <nav className="space-y-1 text-sm">
-          {links.map(([href, label]) => (
+          {navLinks.map(([href, label]) => (
             <Link key={href} href={href} className={`block rounded-xl px-4 py-3 ${path === href ? "bg-emerald-50 font-semibold text-emerald-900" : "text-slate-600"}`}>{label}</Link>
           ))}
         </nav>
@@ -44,9 +45,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <label className="flex items-center gap-2 rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
               <span className="text-slate-500">Month</span>
-              <input aria-label="Roster month" type="month" value={roster.month} disabled={!roster.month || roster.busy || roster.role !== "OPS_MANAGER"} onChange={(event) => void roster.setMonth(event.target.value)} className="min-w-0 bg-transparent font-medium text-ink disabled:opacity-60" />
+              <input aria-label="Roster month (seeded scenarios: January and February 2027)" title="Seeded months: January-February 2027" type="month" value={roster.month} disabled={!roster.month || roster.busy || roster.role !== "OPS_MANAGER"} onChange={(event) => void roster.setMonth(event.target.value)} className="min-w-0 bg-transparent font-medium text-ink disabled:opacity-60" />
               <span className="sr-only">Current month: {monthLabel}</span>
             </label>
+            {roster.role === "OPS_MANAGER" && roster.month !== "2027-01" && <button type="button" onClick={() => void roster.setMonth("2027-01")} className="rounded-lg border border-emerald-800 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-50">Back to Jan 2027</button>}
             <span title={`Seeded reviewer scenarios: ${DEMO_RANGE.start} through ${DEMO_RANGE.end}`} className={`rounded-full px-3 py-2 text-xs font-medium ${seededMonth ? "bg-emerald-100 text-emerald-900" : "border border-amber-300 bg-amber-50 text-amber-950"}`}>
               {seededMonth ? "Seeded month" : "No seeded constraints"}
             </span>
@@ -55,6 +57,9 @@ export function Shell({ children }: { children: ReactNode }) {
               {roster.persistenceStatus === "SAVED" ? "Database saved" : roster.persistenceStatus === "SAVING" ? "Saving…" : roster.persistenceStatus === "CONNECTING" ? "Connecting…" : "Demo only"}
             </span>
             {roster.demoMode && <span title="Demo-only publish-gate injection and manager approval override are enabled" className="rounded-full border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">Demo mode</span>}
+            {roster.sandboxMode && <span className="rounded-full border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-950" title="Changes in this reviewer workspace are private to this account">Sandbox - changes are private to you</span>}
+            {roster.sandboxMode && <button type="button" onClick={() => { if (window.confirm("Reset your private sandbox to a fresh copy of the shared baseline? Your sandbox edits will be lost.")) void roster.resetWorkspace("mine"); }} className="rounded-lg border border-sky-700 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-50">Reset my sandbox</button>}
+            {roster.isOwner && roster.authEnabled && <button type="button" onClick={() => { if (window.confirm("Reset shared demo data to the clean January 2027 published v1 baseline? This replaces baseline roster edits and clears shared leave requests, notifications, and pod approvals. Accounts, passwords, login history, and private reviewer sandboxes are preserved.")) void roster.resetWorkspace("baseline"); }} className="rounded-lg border border-rose-700 px-3 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-50">Reset demo data</button>}
             <span title={seededMonth ? "Coverage and validator metrics for the selected seeded month" : "This month has no seeded holidays or leave; metrics are only an unseeded preview"} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
               Health {seededMonth && roster.metrics ? `${roster.metrics.coverage_pct}% · ${roster.metrics.error_count} errors` : seededMonth ? "—" : "Unseeded preview"}
             </span>
@@ -71,12 +76,12 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </header>
         <nav className="flex gap-2 overflow-auto border-b border-emerald-950/10 px-4 py-2 text-sm lg:hidden">
-          {links.map(([href, label]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-full px-3 py-1.5 ${path === href ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{label}</Link>)}
+          {navLinks.map(([href, label]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-full px-3 py-1.5 ${path === href ? "bg-ink text-white" : "bg-white text-slate-600"}`}>{label}</Link>)}
         </nav>
         <div className="px-4 py-5 md:px-8">
           {roster.error && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{roster.error}</p>}
           {roster.ready && !seededMonth && <p role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-            No seeded constraints for {monthLabel}. This view has no seeded holidays or leave dates, so coverage health and generated issues are a preview rather than a certified reviewer scenario.
+            Demo data (leaves, holidays) is seeded for Jan-Feb 2027 only. {monthLabel} is a preview without seeded constraints; coverage health is not certified.
           </p>}
           {!roster.ready && !roster.error && <p className="rounded-xl bg-white p-6 text-sm text-slate-600">Loading the monthly roster from the Python engine…</p>}
           {roster.ready && children}

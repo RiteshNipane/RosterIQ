@@ -63,6 +63,11 @@ enum UserRole {
   EMPLOYEE
 }
 
+enum LoginMethod {
+  GOOGLE
+  PASSWORD
+}
+
 model Pod {
   id             String     @id @default(cuid())
   name           String     @unique
@@ -115,11 +120,11 @@ model EmployeeCredential {
 }
 
 model OpsManagerCredential {
-  email          String   @id
-  passwordHash   String   @db.Text
-  failedAttempts Int      @default(0)
+  email          String    @id
+  passwordHash   String    @db.Text
+  failedAttempts Int       @default(0)
   lockedUntil    DateTime?
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime  @updatedAt
 
   @@index([lockedUntil])
 }
@@ -211,7 +216,6 @@ model RosterVersion {
   createdBy      String
   generationMeta Json?
   entries        RosterEntry[]
-  changeLogs     ChangeLog[]
   notifications  Notification[]
   compliance     ComplianceIssueSnapshot?
   createdAt      DateTime                 @default(now())
@@ -235,19 +239,6 @@ model RosterEntry {
   @@unique([rosterVersionId, employeeId, date])
   @@index([rosterVersionId, date])
   @@index([employeeId, date])
-}
-
-model ChangeLog {
-  id              String        @id @default(cuid())
-  rosterVersionId String
-  actor           String
-  action          String
-  before          Json?
-  after           Json?
-  rosterVersion   RosterVersion @relation(fields: [rosterVersionId], references: [id], onDelete: Cascade)
-  createdAt       DateTime      @default(now())
-
-  @@index([rosterVersionId, createdAt])
 }
 
 model Notification {
@@ -280,6 +271,44 @@ model RosterWorkspaceState {
   state       Json
   revision    Int      @default(1)
   updatedAt   DateTime @updatedAt
+}
+
+model LoginEvent {
+  id        String      @id @default(cuid())
+  email     String
+  role      String
+  method    LoginMethod
+  success   Boolean
+  at        DateTime    @default(now())
+  userAgent String?     @db.Text
+
+  @@index([at])
+  @@index([email, at])
+}
+
+model RosterApproval {
+  id          String      @id @default(cuid())
+  month       String
+  version     Int
+  podId       String
+  decision    String
+  comment     String      @db.Text
+  actorEmail  String
+  actorMethod LoginMethod
+  at          DateTime    @default(now())
+
+  @@index([month, version, podId, at])
+  @@index([at])
+}
+
+model NotificationRead {
+  id       String   @id @default(cuid())
+  userId   String
+  noticeId String
+  readAt   DateTime @default(now())
+
+  @@unique([userId, noticeId])
+  @@index([userId, readAt])
 }
 
 model User {
