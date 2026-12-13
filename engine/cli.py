@@ -7,8 +7,8 @@ from .generate import generate_roster
 from .scenarios import find_scenarios
 
 
-def demo_json() -> dict[str, object]:
-    config, brands, pods = create_demo_data()
+def demo_json(month: str | None = None) -> dict[str, object]:
+    config, brands, pods = create_demo_data(month) if month else create_demo_data()
     generated = generate_roster(config)
     demo_gap = find_scenarios(config, generated["entries"])["single_owner_sunday"]
     return {

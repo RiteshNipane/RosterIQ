@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import type { ReactNode } from "react";
 import { useRoster } from "@/lib/roster-context";
+import { DEMO_RANGE, hasSeededConstraints } from "@/lib/demo-range";
 
 const links = [
   ["/", "Roster workspace"],
@@ -21,6 +22,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const monthLabel = roster.month
     ? new Date(`${roster.month}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" })
     : "Loading";
+  const seededMonth = hasSeededConstraints(roster.month);
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -45,12 +47,17 @@ export function Shell({ children }: { children: ReactNode }) {
               <input aria-label="Roster month" type="month" value={roster.month} disabled={!roster.month || roster.busy || roster.role !== "OPS_MANAGER"} onChange={(event) => void roster.setMonth(event.target.value)} className="min-w-0 bg-transparent font-medium text-ink disabled:opacity-60" />
               <span className="sr-only">Current month: {monthLabel}</span>
             </label>
+            <span title={`Seeded reviewer scenarios: ${DEMO_RANGE.start} through ${DEMO_RANGE.end}`} className={`rounded-full px-3 py-2 text-xs font-medium ${seededMonth ? "bg-emerald-100 text-emerald-900" : "border border-amber-300 bg-amber-50 text-amber-950"}`}>
+              {seededMonth ? "Seeded month" : "No seeded constraints"}
+            </span>
             <span className="rounded-full bg-emerald-100 px-3 py-2 text-emerald-900">{roster.status === "PENDING_APPROVAL" ? "Pending" : roster.status[0] + roster.status.slice(1).toLowerCase()} · v{roster.version}</span>
             <span title={roster.persistenceStatus === "SAVED" ? "Workspace is saved to PostgreSQL" : "Workspace is running without database persistence"} className={`rounded-full px-3 py-2 text-xs ${roster.persistenceStatus === "SAVED" ? "bg-emerald-100 text-emerald-900" : roster.persistenceStatus === "SAVING" || roster.persistenceStatus === "CONNECTING" ? "bg-amber-100 text-amber-900" : "bg-rose-100 text-rose-900"}`}>
               {roster.persistenceStatus === "SAVED" ? "Database saved" : roster.persistenceStatus === "SAVING" ? "Saving…" : roster.persistenceStatus === "CONNECTING" ? "Connecting…" : "Demo only"}
             </span>
             {roster.demoMode && <span title="Demo-only publish-gate injection and manager approval override are enabled" className="rounded-full border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">Demo mode</span>}
-            <span className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">Health {roster.metrics ? `${roster.metrics.coverage_pct}% · ${roster.metrics.error_count} errors` : "—"}</span>
+            <span title={seededMonth ? "Coverage and validator metrics for the selected seeded month" : "This month has no seeded holidays or leave; metrics are only an unseeded preview"} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
+              Health {seededMonth && roster.metrics ? `${roster.metrics.coverage_pct}% · ${roster.metrics.error_count} errors` : seededMonth ? "—" : "Unseeded preview"}
+            </span>
             <Link href="/notifications" aria-label="Notifications" className="rounded-full border border-emerald-950/10 bg-white px-3 py-2">Bell <span className="ml-1 font-semibold">{unread}</span></Link>
             {!roster.authEnabled && <select aria-label="Role switcher" value={roster.role} onChange={(event) => roster.setRole(event.target.value as typeof roster.role)} className="rounded-lg border border-emerald-950/10 bg-white px-3 py-2">
               <option value="OPS_MANAGER">Ops Manager</option>
@@ -68,6 +75,9 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="px-4 py-5 md:px-8">
           {roster.error && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{roster.error}</p>}
+          {roster.ready && !seededMonth && <p role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            No seeded constraints for {monthLabel}. This view has no seeded holidays or leave dates, so coverage health and generated issues are a preview rather than a certified reviewer scenario.
+          </p>}
           {!roster.ready && !roster.error && <p className="rounded-xl bg-white p-6 text-sm text-slate-600">Loading the monthly roster from the Python engine…</p>}
           {roster.ready && children}
         </div>

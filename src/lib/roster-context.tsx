@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { callEngine } from "./engine-client";
 import { findDemoGateError, type DemoGateCandidate } from "./demo-gate";
+import { hasSeededConstraints, preferredMonthFromBrowser, savePreferredMonth, shouldSkipWorkspaceSaveForMonthView } from "./demo-range";
 import type {
   AppRole, Brand, Candidate, ChangeLogItem, DemoGap, DemoPayload, DemoScenarioBaseline,
   EngineConfig, Entry, EntryStatus, Issue, Leave, Metrics, Notice, PlanComparison, Pod, PodDecision, RosterCellDiff,
@@ -196,6 +197,7 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
   const persistenceEnabled = useRef(false);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const persistenceRevision = useRef<number | null>(null);
+  const skipNextWorkspaceSave = useRef(false);
   const scenarioBaseline = useRef<DemoScenarioBaseline | null>(null);
 
   const actor = role === "OPS_MANAGER" ? "Ops Manager" : role === "POD_LEAD" ? `Pod lead ${podId}` : employeeId;
@@ -349,6 +351,40 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
             // Keep the saved roster usable if metrics refresh is temporarily unavailable.
           }
         }
+        const preferredMonth = preferredMonthFromBrowser();
+        if (preferredMonth !== snapshot.config.month) {
+          const canonical = await callEngine<DemoPayload>({ op: "demo", month: preferredMonth });
+          const recurringRules = snapshot.config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to);
+          const monthRules = canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to);
+          const nextConfig: EngineConfig = {
+            ...snapshot.config,
+            month: preferredMonth,
+            coverage_rules: [...recurringRules, ...monthRules],
+            holidays: canonical.config.holidays,
+            leaves: canonical.config.leaves
+          };
+          const previousMonth = previousMonthOf(preferredMonth);
+          const previousSnapshot = [...snapshot.versions].reverse().find((item) => item.month === previousMonth);
+          const previousEntries = snapshot.config.month === previousMonth ? snapshot.entries : previousSnapshot?.entries ?? [];
+          const firstDay = new Date(`${preferredMonth}-01T00:00:00Z`);
+          const historyStart = new Date(firstDay.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+          const historyEntries = previousEntries.filter((entry) => entry.date >= historyStart && entry.date < `${preferredMonth}-01`);
+          const generated = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
+            op: "generate", config: nextConfig, history_entries: historyEntries
+          });
+          snapshot = {
+            ...snapshot,
+            month: preferredMonth,
+            config: nextConfig,
+            entries: generated.entries,
+            issues: generated.unresolved_issues,
+            metrics: generated.metrics,
+            trace: generated.trace,
+            demo_gap: canonical.demo_gap
+          };
+          savePreferredMonth(preferredMonth);
+          skipNextWorkspaceSave.current = true;
+        }
         setBrands(snapshot.brands);
         setPods(snapshot.pods);
         setConfig(snapshot.config);
@@ -393,8 +429,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (persistenceEnabled.current) setPersistenceStatus("SAVING");
-      const payload = await callEngine<DemoPayload>({ op: "demo" });
+      const preferredMonth = preferredMonthFromBrowser();
+      const payload = await callEngine<DemoPayload>({ op: "demo", month: preferredMonth });
       if (cancelled) return;
+      savePreferredMonth(preferredMonth);
       setBrands(payload.brands);
       setPods(payload.pods);
       setConfig(payload.config);
@@ -420,6 +458,10 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready || !config || !metrics || !persistenceEnabled.current || (authEnabled && role !== "OPS_MANAGER")) return;
+    if (shouldSkipWorkspaceSaveForMonthView(skipNextWorkspaceSave.current)) {
+      skipNextWorkspaceSave.current = false;
+      return;
+    }
     const snapshot: WorkspaceSnapshot = {
       month: config.month, brands, pods, config, demo_gap: demoGap!, entries, issues, metrics, trace,
       version, status, versions, changelog, notices, decisions,
@@ -515,31 +557,32 @@ export function RosterProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (nextMonth === config.month) return;
-    if (role !== "OPS_MANAGER") {
-      setToast("Only the Ops Manager can change the roster month.");
-      return;
-    }
     setBusy(true);
     try {
-      const nextConfig = { ...config, month: nextMonth };
+      const canonical = await callEngine<DemoPayload>({ op: "demo", month: nextMonth });
+      const nextConfig: EngineConfig = {
+        ...config,
+        month: nextMonth,
+        coverage_rules: [...config.coverage_rules.filter((rule) => !rule.date_from && !rule.date_to), ...canonical.config.coverage_rules.filter((rule) => rule.date_from || rule.date_to)],
+        holidays: canonical.config.holidays,
+        leaves: canonical.config.leaves
+      };
       const result = await callEngine<{ entries: Entry[]; unresolved_issues: Issue[]; metrics: Metrics; trace: string[] }>({
         op: "generate", config: nextConfig, history_entries: boundaryHistory(nextMonth), preference_weight: 1, fairness_weight: 1
       });
-      if (metrics) {
-        setVersions((current) => [...current, { version, status, month: config.month, config, demo_gap: demoGap ?? undefined, entries, metrics, savedAt: stamp() }]);
-      }
+      skipNextWorkspaceSave.current = true;
+      savePreferredMonth(nextMonth);
       setConfig(nextConfig);
       setEntries(result.entries);
       setLastDiff([]);
       setIssues(result.unresolved_issues);
       setMetrics(result.metrics);
       setTrace(result.trace);
-      setVersion((current) => current + 1);
-      setStatus("DRAFT");
-      setDecisions(pods.map((pod) => ({ pod_id: pod.id, status: "PENDING", comment: "" })));
+      setDemoGap(canonical.demo_gap);
       setComparison(null);
-      log("month-change", `Archived ${config.month}; generated ${nextMonth}.`);
-      setToast(`Generated a fresh ${nextMonth} draft. The previous month is saved in Versions and audit.`);
+      setToast(hasSeededConstraints(nextMonth)
+        ? `Showing ${nextMonth}. Month selection is a viewer preference; saved roster versions and approvals were not changed.`
+        : `Showing ${nextMonth} without seeded holidays or leave. Month selection did not change saved versions, approvals, or audit.`);
     } catch (reason) {
       setToast(reason instanceof Error ? reason.message : "Could not generate the selected month.");
     } finally {
